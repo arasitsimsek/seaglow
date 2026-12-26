@@ -1,26 +1,26 @@
 import AppKit
 import SwiftUI
 
-/// İnternet kullanım sayacı. Uygulama ya da Mac kapansa da kaldığı yeri hatırlar.
+/// Internet usage counter. Remembers its total when the app or the Mac restarts.
 struct VeriKaydi: Codable, Equatable {
     struct Kart: Codable, Equatable { var gelen: UInt32; var giden: UInt32 }
     var calisiyor = false
     var baslangic: Date?
     var indirilen: Double = 0
     var yuklenen: Double = 0
-    var son: [String: Kart] = [:]     // ağ kartlarının son sayaçları
-    var acilis = 0                    // Mac'in açılış anı, sayaçlar her açılışta sıfırlanır
+    var son: [String: Kart] = [:]     // last counters of the network interfaces
+    var acilis = 0                    // boot time, the counters restart with every boot
 
     var toplam: Double { indirilen + yuklenen }
 
-    /// Kart sayacı 32 bit: 4 GB'ta başa döner. Küçük bir değere düştüyse kart sıfırlanmıştır.
+    /// The interface counter is 32 bit and wraps at 4 GB. A drop to a small value means the interface was reset.
     static func fark(_ eski: UInt32, _ yeni: UInt32) -> Double {
         if yeni >= eski { return Double(yeni - eski) }
         return eski > 3_000_000_000 && yeni < 1_300_000_000 ? Double(yeni &- eski) : Double(yeni)
     }
 
     mutating func isle(_ yeni: [String: Kart], acilis a: Int) {
-        // Açılış anı saat düzeltmeleriyle birkaç saniye oynayabilir.
+        // Clock corrections can shift the boot time by a few seconds.
         let ayniAcilis = abs(a - acilis) < 60
         for (ad, k) in yeni {
             if let e = son[ad], ayniAcilis {
@@ -56,7 +56,7 @@ final class VeriSayaci: ObservableObject {
         Sistem.agSayaclari().mapValues { .init(gelen: $0.0, giden: $0.1) }
     }
 
-    /// Saniyede bir çağrılır, yalnızca ölçüm açıkken iş yapar.
+    /// Called every second, works only while measuring.
     func olc() {
         guard kayit.calisiyor else { return }
         kayit.isle(Self.oku(), acilis: Self.acilis())
@@ -71,13 +71,13 @@ final class VeriSayaci: ObservableObject {
         } else {
             kayit.calisiyor = true
             if kayit.baslangic == nil { kayit.baslangic = Date() }
-            kayit.son = Self.oku()        // duraktaki kullanım sayılmaz
+            kayit.son = Self.oku()        // usage during the pause does not count
             kayit.acilis = Self.acilis()
         }
         kaydet()
     }
 
-    /// İlk basış onay ister, ikincisi sıfırlar. Ölçüm açıksa sıfırdan devam eder.
+    /// The first press asks, the second resets. If measuring, it continues from zero.
     func sifirla() {
         guard sifirlaOnay else {
             sifirlaOnay = true
@@ -100,9 +100,9 @@ final class VeriSayaci: ObservableObject {
     }
 
     nonisolated static func boyut(_ b: Double) -> String {
-        let tr = Locale(identifier: "tr_TR")
-        if b >= 1e9 { return String(format: "%.2f GB", locale: tr, b / 1e9) }
-        if b >= 1e6 { return String(format: b < 1e7 ? "%.1f MB" : "%.0f MB", locale: tr, b / 1e6) }
+        let y = Dil.yerel
+        if b >= 1e9 { return String(format: "%.2f GB", locale: y, b / 1e9) }
+        if b >= 1e6 { return String(format: b < 1e7 ? "%.1f MB" : "%.0f MB", locale: y, b / 1e6) }
         return "\(Int(b / 1000)) KB"
     }
 }
@@ -119,23 +119,23 @@ struct VeriSayaciGorunumu: View {
                     Text(durum).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
                 }
                 Text(VeriSayaci.boyut(v.kayit.toplam)).font(.system(size: 36, weight: .semibold).monospacedDigit())
-                Text(v.kayit.calisiyor ? "Şu an ↓ \(Sistem.hiz(s.indirme))  ↑ \(Sistem.hiz(s.yukleme))" : "Bu Mac'in internet kullanımı")
+                Text(v.kayit.calisiyor ? L("Şu an ↓ \(Sistem.hiz(s.indirme))  ↑ \(Sistem.hiz(s.yukleme))", "Now ↓ \(Sistem.hiz(s.indirme))  ↑ \(Sistem.hiz(s.yukleme))") : L("Bu Mac'in internet kullanımı", "This Mac's internet usage"))
                     .font(.system(size: 11).monospacedDigit()).foregroundColor(.white.opacity(0.6))
             }
             .lineLimit(1)
             Spacer(minLength: 0)
             VStack(alignment: .leading, spacing: 12) {
-                satir("İndirilen", v.kayit.indirilen)
-                satir("Yüklenen", v.kayit.yuklenen)
+                satir(L("İndirilen", "Downloaded"), v.kayit.indirilen)
+                satir(L("Yüklenen", "Uploaded"), v.kayit.yuklenen)
             }
             .frame(width: 96, alignment: .leading)
             VStack(spacing: 8) {
-                dugme(v.kayit.calisiyor ? "Duraklat" : v.kayit.baslangic == nil ? "Ölçmeye başla" : "Sürdür",
+                dugme(v.kayit.calisiyor ? L("Duraklat", "Pause") : v.kayit.baslangic == nil ? L("Ölçmeye başla", "Start") : L("Sürdür", "Resume"),
                       zemin: v.kayit.calisiyor ? Color.white.opacity(0.16) : .white, yazi: v.kayit.calisiyor ? .white : .black) {
                     v.baslatVeyaDuraklat()
                 }
                 if v.kayit.baslangic != nil {
-                    dugme(v.sifirlaOnay ? "Emin misin?" : "Sıfırla",
+                    dugme(v.sifirlaOnay ? L("Emin misin?", "Are you sure?") : L("Sıfırla", "Reset"),
                           zemin: v.sifirlaOnay ? .red : Color.white.opacity(0.1), yazi: .white) { v.sifirla() }
                 }
             }
@@ -147,9 +147,9 @@ struct VeriSayaciGorunumu: View {
     }
 
     private var durum: String {
-        guard let b = v.kayit.baslangic else { return "Ölçüm kapalı" }
+        guard let b = v.kayit.baslangic else { return L("Ölçüm kapalı", "Not measuring") }
         let bas = "\(SaatTarih.tarih(b)) \(SaatTarih.saat(b))"
-        return v.kayit.calisiyor ? "Ölçülüyor, başlangıç \(bas)" : "Duraklatıldı, başlangıç \(bas)"
+        return v.kayit.calisiyor ? L("Ölçülüyor, başlangıç \(bas)", "Measuring since \(bas)") : L("Duraklatıldı, başlangıç \(bas)", "Paused, started \(bas)")
     }
 
     private func satir(_ ad: String, _ b: Double) -> some View {

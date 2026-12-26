@@ -9,7 +9,7 @@ final class Araclar: ObservableObject {
     @Published var uyanik = false
     @Published var mikrofonKapali = false
     @Published var renkler: [String]
-    @Published var kestirmeler: [String]?       // nil: liste kapalı
+    @Published var kestirmeler: [String]?       // nil: list is closed
     var goster: ((Gosterge, Double) -> Void)?
     var paneliKapat: (() -> Void)?
     private var guc: IOPMAssertionID = 0
@@ -20,7 +20,7 @@ final class Araclar: ObservableObject {
         renkler = kalici ? (UserDefaults.standard.stringArray(forKey: "renkler") ?? []) : []
     }
 
-    // MARK: Uyanık tut
+    // MARK: Keep awake
 
     func uyanikDegistir() {
         if uyanik {
@@ -29,11 +29,11 @@ final class Araclar: ObservableObject {
         } else {
             uyanik = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), "Çentik: uyanık tut" as CFString, &guc) == kIOReturnSuccess
+                IOPMAssertionLevel(kIOPMAssertionLevelOn), L("Çentik: uyanık tut", "Centik: keep awake") as CFString, &guc) == kIOReturnSuccess
         }
     }
 
-    // MARK: Karanlık mod ve kilit
+    // MARK: Dark mode and lock
 
     func karanlikDegistir() {
         Betik.calistir("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode") { _ in }
@@ -50,7 +50,7 @@ final class Araclar: ObservableObject {
         }
     }
 
-    // MARK: Mikrofon
+    // MARK: Microphone
 
     private var mikrofon: AudioObjectID? {
         var a = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
@@ -77,11 +77,11 @@ final class Araclar: ObservableObject {
         if AudioObjectSetPropertyData(m, &a, 0, nil, 4, &v) == noErr {
             mikrofonOku()
         } else {
-            goster?(Gosterge(ikon: "mic.slash.fill", metin: "Mikrofon", ek: "Olmuyor", renk: .red), 2.5)
+            goster?(Gosterge(ikon: "mic.slash.fill", metin: L("Mikrofon", "Microphone"), ek: L("Kapatılamadı", "Failed"), renk: .red), 2.5)
         }
     }
 
-    // MARK: Ekran
+    // MARK: Screen
 
     func ekranAlintisi() {
         paneliKapat?()
@@ -100,10 +100,10 @@ final class Araclar: ObservableObject {
             let metin = Self.metin(g)
             Task { @MainActor in
                 if metin.isEmpty {
-                    self?.goster?(Gosterge(ikon: "text.viewfinder", metin: "Metin", ek: "Yok", renk: .orange), 2.5)
+                    self?.goster?(Gosterge(ikon: "text.viewfinder", metin: L("Metin", "Text"), ek: L("Yok", "None"), renk: .orange), 2.5)
                 } else {
                     Self.panoya(metin)
-                    self?.goster?(Gosterge(ikon: "text.viewfinder", metin: "Metin", ek: "Kopyalandı", renk: .green), 2.5)
+                    self?.goster?(Gosterge(ikon: "text.viewfinder", metin: L("Metin", "Text"), ek: L("Kopyalandı", "Copied"), renk: .green), 2.5)
                 }
             }
         }
@@ -124,7 +124,7 @@ final class Araclar: ObservableObject {
         NSPasteboard.general.setString(m, forType: .string)
     }
 
-    // MARK: Renk
+    // MARK: Color
 
     nonisolated static func hex(_ c: NSColor) -> String? {
         guard let s = c.usingColorSpace(.sRGB) else { return nil }
@@ -149,12 +149,12 @@ final class Araclar: ObservableObject {
             Task { @MainActor in
                 self?.renkEkle(h)
                 Self.panoya(h)
-                self?.goster?(Gosterge(ikon: "eyedropper", metin: h, ek: "Kopyalandı", renk: .green), 2.5)
+                self?.goster?(Gosterge(ikon: "eyedropper", metin: h, ek: L("Kopyalandı", "Copied"), renk: .green), 2.5)
             }
         }
     }
 
-    // MARK: Kestirmeler
+    // MARK: Shortcuts
 
     func kestirmeleriAc() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -166,11 +166,11 @@ final class Araclar: ObservableObject {
 
     func kestirmeCalistir(_ ad: String) {
         DispatchQueue.global(qos: .userInitiated).async { _ = komutCiktisi("/usr/bin/shortcuts", ["run", ad]) }
-        goster?(Gosterge(ikon: "bolt.fill", metin: ad, ek: "Başladı", renk: .green), 2)
+        goster?(Gosterge(ikon: "bolt.fill", metin: ad, ek: L("Başladı", "Started"), renk: .green), 2)
     }
 }
 
-// MARK: - Araçlar sekmesi
+// MARK: - Tools tab
 
 struct AraclarSekmesi: View {
     @ObservedObject var a: Araclar
@@ -181,16 +181,16 @@ struct AraclarSekmesi: View {
             HStack(spacing: 8) {
                 VStack(spacing: 8) {
                     HStack(spacing: 8) {
-                        kutu("cup.and.saucer.fill", "Uyanık tut", a.uyanik) { a.uyanikDegistir() }
-                        kutu("moon.fill", "Karanlık mod") { a.karanlikDegistir() }
-                        kutu("rectangle.dashed", "Ekran alıntısı") { a.ekranAlintisi() }
-                        kutu("camera.fill", "Ayna", eylem: ayna)
+                        kutu("cup.and.saucer.fill", L("Uyanık tut", "Keep awake"), a.uyanik) { a.uyanikDegistir() }
+                        kutu("moon.fill", L("Karanlık mod", "Dark mode")) { a.karanlikDegistir() }
+                        kutu("rectangle.dashed", L("Ekran alıntısı", "Screenshot")) { a.ekranAlintisi() }
+                        kutu("camera.fill", L("Ayna", "Mirror"), eylem: ayna)
                     }
                     HStack(spacing: 8) {
-                        kutu("mic.slash.fill", a.mikrofonKapali ? "Mikrofon kapalı" : "Mikrofonu kapat", a.mikrofonKapali) { a.mikrofonDegistir() }
-                        kutu("text.viewfinder", "Metin al") { a.metinAl() }
-                        kutu("lock.fill", "Ekranı kilitle") { a.kilitle() }
-                        kutu("bolt.fill", "Kestirmeler") { a.kestirmeleriAc() }
+                        kutu(a.mikrofonKapali ? "mic.slash.fill" : "mic.fill", a.mikrofonKapali ? L("Mikrofon kapalı", "Mic is off") : L("Mikrofonu kapat", "Mute mic"), a.mikrofonKapali) { a.mikrofonDegistir() }
+                        kutu("text.viewfinder", L("Metin al", "Grab text")) { a.metinAl() }
+                        kutu("lock.fill", L("Ekranı kilitle", "Lock screen")) { a.kilitle() }
+                        kutu("bolt.fill", L("Kestirmeler", "Shortcuts")) { a.kestirmeleriAc() }
                     }
                 }
                 renk.frame(width: 156)
@@ -217,12 +217,12 @@ struct AraclarSekmesi: View {
     private var renk: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("Renk seçici").font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                Text(L("Renk seçici", "Color picker")).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
                 Spacer()
                 Button { a.renkSec() } label: {
                     Image(systemName: "eyedropper").font(.system(size: 13)).frame(width: 24, height: 20).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Ekrandan renk seç")
+                .buttonStyle(.plain).accessibilityLabel(L("Ekrandan renk seç", "Pick a color from the screen"))
             }
             if let ilk = a.renkler.first {
                 HStack(spacing: 6) {
@@ -234,7 +234,7 @@ struct AraclarSekmesi: View {
                                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.white.opacity(0.2)))
                                 .frame(width: 27, height: 27)
                         }
-                        .buttonStyle(.plain).help("Kopyala: \(h)").accessibilityLabel("\(h) kopyala")
+                        .buttonStyle(.plain).help(L("Kopyala: \(h)", "Copy \(h)")).accessibilityLabel(L("\(h) kopyala", "Copy \(h)"))
                     }
                 }
                 let (r, g, b) = Araclar.rgb(ilk)
@@ -242,7 +242,7 @@ struct AraclarSekmesi: View {
                 Text("\(r), \(g), \(b)").font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
             } else {
                 Spacer(minLength: 0)
-                Hap(ad: "Renk seç", dolu: true) { a.renkSec() }
+                Hap(ad: L("Renk seç", "Pick color"), dolu: true) { a.renkSec() }
                 Spacer(minLength: 0)
             }
         }
@@ -254,10 +254,10 @@ struct AraclarSekmesi: View {
     private func kestirme(_ k: [String]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(k.isEmpty ? "Kestirmeler uygulamasında kestirmen yok" : "Hangisini çalıştırayım?")
+                Text(k.isEmpty ? L("Kestirmeler uygulamasında kestirmen yok", "You have no shortcuts yet") : L("Hangisini çalıştırayım?", "Which one should run?"))
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Hap(ad: "Geri") { a.kestirmeler = nil }
+                Hap(ad: L("Geri", "Back")) { a.kestirmeler = nil }
             }
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
@@ -276,7 +276,7 @@ struct AraclarSekmesi: View {
     }
 }
 
-// MARK: - Sistem sekmesinin üç görünümü
+// MARK: - The views of the System tab
 
 struct SistemKapsayici: View {
     @ObservedObject var s: Sistem
@@ -287,11 +287,12 @@ struct SistemKapsayici: View {
     var body: some View {
         HStack(spacing: 8) {
             VStack(spacing: 6) {
-                sec("gauge.with.dots.needle.50percent", "Özet", .ozet)
-                sec("list.bullet", "Uygulamalar", .uygulamalar)
-                sec("headphones", "Cihazlar", .cihazlar)
-                sec("arrow.up.arrow.down", "İnternet sayacı", .veri)
+                sec("gauge.with.dots.needle.50percent", L("Özet", "Overview"), .ozet)
+                sec("list.bullet", L("Uygulamalar", "Apps"), .uygulamalar)
+                sec("headphones", L("Cihazlar", "Devices"), .cihazlar)
+                sec("arrow.up.arrow.down", L("İnternet sayacı", "Data counter"), .veri)
             }
+            .frame(maxHeight: .infinity, alignment: .top)      // keeps the buttons in place when the panel grows or shrinks
             switch s.gorunum {
             case .ozet: SistemSekmesi(s: s, veri: veri) { o in
                 surecler.olcut = o
@@ -307,12 +308,13 @@ struct SistemKapsayici: View {
     private func sec(_ ikon: String, _ ad: String, _ g: Sistem.Gorunum) -> some View {
         Button { s.gorunum = g } label: {
             Image(systemName: ikon).font(.system(size: 12, weight: .semibold))
-                .frame(width: 30).frame(maxHeight: .infinity)
+                .frame(width: 30, height: 30)
                 .foregroundColor(.white.opacity(s.gorunum == g ? 1 : 0.5))
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(s.gorunum == g ? 0.18 : 0.05)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(ad).accessibilityLabel(ad)
+        .accessibilityAddTraits(s.gorunum == g ? .isSelected : [])
     }
 
     private var uygulamalar: some View {
@@ -321,7 +323,7 @@ struct SistemKapsayici: View {
         return VStack(spacing: 8) {
             HStack(spacing: 5) {
                 ForEach(Olcut.allCases, id: \.self) { o in
-                    Hap(ad: o.rawValue, dolu: surecler.olcut == o) {
+                    Hap(ad: o.ad, dolu: surecler.olcut == o) {
                         surecler.olcut = o
                         surecler.olc(liste: true)
                     }
@@ -331,7 +333,7 @@ struct SistemKapsayici: View {
             }
             ScrollView {
                 VStack(spacing: 0) {
-                    if !surecler.hazir || l.isEmpty { bos(surecler.hazir ? "Şu an kullanan yok" : "Ölçülüyor") }
+                    if !surecler.hazir || l.isEmpty { bos(surecler.hazir ? L("Şu an kullanan yok", "Nothing is using it right now") : L("Ölçülüyor", "Measuring")) }
                     else { ForEach(l) { satir($0, tavan) } }
                 }
                 .padding(.horizontal, 12)
@@ -342,10 +344,10 @@ struct SistemKapsayici: View {
 
     private var aciklama: String {
         switch surecler.olcut {
-        case .cpu: return "%100 = bir çekirdek"
-        case .bellek: return "Toplam \(Int(Sistem.ramToplam / 1_073_741_824)) GB"
-        case .enerji: return "İşlemcinin çektiği güç"
-        default: return "Son birkaç saniye"
+        case .cpu: return L("%100 = bir çekirdek", "100% = one core")
+        case .bellek: return L("Toplam \(Int(Sistem.ramToplam / 1_073_741_824)) GB", "\(Int(Sistem.ramToplam / 1_073_741_824)) GB total")
+        case .enerji: return L("İşlemcinin çektiği güç", "Processor power")
+        default: return L("Son birkaç saniye", "Last few seconds")
         }
     }
 
@@ -364,15 +366,15 @@ struct SistemKapsayici: View {
                 .frame(width: 78, alignment: .trailing)
             if u.kapatilir {
                 Button { surecler.kapat(u) } label: {
-                    Text(surecler.onay == u.id ? "Emin misin?" : "Kapat")
+                    Text(surecler.onay == u.id ? L("Emin misin?", "Are you sure?") : L("Kapat", "Quit"))
                         .font(.system(size: 11, weight: .medium))
                         .frame(width: 82, height: 24)
                         .background(Capsule().fill(surecler.onay == u.id ? Color.red : Color.white.opacity(0.14)))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain).accessibilityLabel("\(u.ad) uygulamasını kapat")
+                .buttonStyle(.plain).accessibilityLabel(L("\(u.ad) uygulamasını kapat", "Quit \(u.ad)"))
             } else {
-                Text("Sistem").font(.system(size: 11)).foregroundColor(.white.opacity(0.45)).frame(width: 82)
+                Text(L("Sistem", "System")).font(.system(size: 11)).foregroundColor(.white.opacity(0.45)).frame(width: 82)
             }
         }
         .frame(height: 41)
@@ -395,14 +397,14 @@ struct SistemKapsayici: View {
     private var cihaz: some View {
         ScrollView {
             VStack(spacing: 0) {
-                if cihazlar.liste.isEmpty { bos(cihazlar.okundu ? "Bağlı Bluetooth cihazı yok" : "Cihazlar okunuyor") }
+                if cihazlar.liste.isEmpty { bos(cihazlar.okundu ? L("Bağlı Bluetooth cihazı yok", "No Bluetooth devices connected") : L("Cihazlar okunuyor", "Reading devices")) }
                 ForEach(cihazlar.liste) { c in
                     HStack(spacing: 12) {
                         Image(systemName: c.ikon).font(.system(size: 17)).frame(width: 26)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.ad).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             if c.parcalar.contains(where: { $0.ad == "Kutu" && $0.yuzde == nil }) {
-                                Text("Kutu pili, kulaklık kutudayken gelir").font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
+                                Text(L("Kutu pili, kulaklık kutudayken gelir", "Case level shows when the buds are in it")).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
                             }
                         }
                         Spacer()
@@ -410,7 +412,7 @@ struct SistemKapsayici: View {
                         if !c.parcalar.isEmpty {
                             ForEach(c.parcalar, id: \.ad) { p in
                                 VStack(spacing: 1) {
-                                    Text(p.ad).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
+                                    Text(p.ad == "Sol" ? L("Sol", "Left") : p.ad == "Sağ" ? L("Sağ", "Right") : L("Kutu", "Case")).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
                                     yuzde(p.yuzde)
                                 }
                                 .frame(width: 50)
@@ -418,12 +420,12 @@ struct SistemKapsayici: View {
                             }
                         } else {
                             if cihazlar.bleIzni != .allowedAlways, c.yuzde == nil || (c.kulaklik && !c.apple) {
-                                Hap(ad: cihazlar.bleIzni == .denied ? "Ayarları aç" : c.yuzde == nil ? "Bluetooth izni ver" : "Sol, sağ ve kutuyu göster") {
+                                Hap(ad: cihazlar.bleIzni == .denied ? L("Ayarları aç", "Open Settings") : c.yuzde == nil ? L("Bluetooth izni ver", "Allow Bluetooth") : L("Sol, sağ ve kutuyu göster", "Show left, right and case")) {
                                     cihazlar.bleBaslat()
                                 }
                             }
                             if c.yuzde == nil {
-                                Text("Pil bilgisi gelmedi").font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
+                                Text(L("Pil bilgisi gelmedi", "No battery info")).font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
                             } else {
                                 yuzde(c.yuzde)
                             }
@@ -438,7 +440,7 @@ struct SistemKapsayici: View {
     }
 
     private func yuzde(_ y: Int?) -> some View {
-        Text(y.map { "%\($0)" } ?? "-")
+        Text(y.map { Y($0) } ?? "-")
             .font(.system(size: 15, weight: .semibold).monospacedDigit())
             .foregroundColor(y.map { $0 <= 20 ? .red : .green } ?? .white.opacity(0.5))
     }
@@ -448,7 +450,7 @@ struct SistemKapsayici: View {
     }
 }
 
-// MARK: - Claude sekmesi
+// MARK: - Claude tab
 
 struct ClaudeSekmesi: View {
     @ObservedObject var c: ClaudeIzleyici
@@ -457,7 +459,7 @@ struct ClaudeSekmesi: View {
         HStack(spacing: 10) {
             VStack(spacing: 0) {
                 if c.oturumlar.isEmpty {
-                    Text(c.okundu ? "Son 24 saatte Claude Code oturumu yok" : "Oturumlar okunuyor")
+                    Text(c.okundu ? L("Son 24 saatte Claude Code oturumu yok", "No Claude Code sessions in the last 24 hours") : L("Oturumlar okunuyor", "Reading sessions"))
                         .font(.system(size: 13)).foregroundColor(.white.opacity(0.6)).frame(maxHeight: .infinity)
                 }
                 ForEach(c.oturumlar) { o in
@@ -474,11 +476,10 @@ struct ClaudeSekmesi: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Son 5 saat").font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
-                Text(ClaudeIzleyici.kisa(c.token)).font(.system(size: 26, weight: .semibold).monospacedDigit())
-                Text("token, bu Mac'te").font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
+                Text(L("Son 5 saat", "Last 5 hours")).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                Text(ClaudeIzleyici.kisa(c.token)).font(.system(size: 22, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                Text(L("token, bu Mac'te", "tokens on this Mac")).font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
                 Spacer(minLength: 0)
-                Text("B: bin, M: milyon").font(.system(size: 10)).foregroundColor(.white.opacity(0.5))
             }
             .padding(14)
             .frame(width: 170, alignment: .leading).frame(maxHeight: .infinity)
@@ -498,9 +499,9 @@ struct ClaudeSekmesi: View {
     private func yazi(_ o: ClaudeOturumu) -> String {
         let s = sureKisa(Date().timeIntervalSince(o.sonHareket))
         switch o.hal {
-        case .calisiyor: return "Çalışıyor"
-        case .bekliyor: return "Onay bekliyor olabilir, \(s)"
-        case .bitti: return "Bitti, \(s) önce"
+        case .calisiyor: return L("Çalışıyor", "Working")
+        case .bekliyor: return L("Onay bekliyor olabilir, \(s)", "May need approval, \(s)")
+        case .bitti: return L("Bitti, \(s) önce", "Done, \(s) ago")
         }
     }
 }

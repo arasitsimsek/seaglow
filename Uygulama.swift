@@ -4,18 +4,23 @@ import IOKit.ps
 import Combine
 import UniformTypeIdentifiers
 
-// MARK: - Ayarlar
+// MARK: - Settings
 
 enum Ayar {
+    /// A short fade instead of a spring when Reduce Motion is on.
+    static var hareket: Animation {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? .easeOut(duration: 0.15) : .spring(response: sure, dampingFraction: 0.8)
+    }
     static let acikBoyut = CGSize(width: 700, height: 204)
-    static let sure: Double = 0.42          // açılma/kapanma animasyonu (saniye)
+    static let sure: Double = 0.42          // open and close animation, in seconds
 }
 
-// MARK: - Durum
+// MARK: - State
 
 enum Sekme { case muzik, bugun, raf, not, araclar, ayna, sistem, claude, pil }
 
-/// Ses, parlaklık, şarj ve kulaklık için kısa süreli gösterge.
+/// Short-lived indicator for sound, brightness, charging and headphones.
 struct Gosterge: Equatable {
     var ikon: String
     var metin = ""
@@ -24,17 +29,15 @@ struct Gosterge: Equatable {
     var renk = Color.white
 }
 
-/// Çentik kapalıyken gösterilen içerik. Sıra önceliktir.
+/// What the closed notch shows. The order is the priority.
 enum Canli: Equatable {
     case gosterge, toplanti, sayac, indirme, muzik, bos
 
-    /// Çentiğin bir yanındaki genişlik. Saat ve tarih gösterilirken nil, tarihe göre ölçülür.
+    /// Width on each side of the notch. nil when the clock and date are shown: measured from the date.
     var kanat: CGFloat? {
         switch self {
         case .gosterge: return 104
-        case .indirme: return 112
-        case .toplanti, .sayac: return 64
-        case .muzik, .bos: return nil
+        case .toplanti, .sayac, .indirme, .muzik, .bos: return nil
         }
     }
 }
@@ -95,9 +98,17 @@ final class Durum: ObservableObject {
     let veri: VeriSayaci
     let pilAyar = PilAyar()
     @Published var doluyor = false
+    @Published var cikisOnay = false
+
+    /// Guards against a stray click: the first press asks, the second quits.
+    func cikis() {
+        guard !cikisOnay else { return NSApp.terminate(nil) }
+        cikisOnay = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in self?.cikisOnay = false }
+    }
     @Published var pilKalan: Int?
 
-    /// Uygulama listesi daha uzun bir panel ister.
+    /// The app list needs a taller panel.
     var acikBoyut: CGSize {
         var b = Ayar.acikBoyut
         if sekme == .sistem, sistem.gorunum == .uygulamalar { b.height = 350 }
@@ -127,7 +138,7 @@ final class Durum: ObservableObject {
         sayac.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
     }
 
-    /// Toplantıya 5 dakikadan az kaldıysa kalan saniye.
+    /// Seconds left if the meeting starts within 5 minutes.
     var toplantiyaKalan: Double? {
         guard let t = takvim.siradaki else { return nil }
         let k = t.basla.timeIntervalSince(simdi)
@@ -137,8 +148,11 @@ final class Durum: ObservableObject {
     @Published private(set) var saatYazi = SaatTarih.saat(Date())
     @Published private(set) var tarihYazi = SaatTarih.tarih(Date())
 
-    /// Kanat, kısa tarihin ("21 Ara, Pzt") genişliğine göre ölçülür.
-    var kanat: CGFloat { canli.kanat ?? SaatTarih.genislik(tarihYazi) + PilRozeti.genislik + 5 + 24 }
+    /// The width follows the short date.
+    var kanat: CGFloat {
+        if canli == .gosterge, gosterge?.metin.isEmpty == false { return 124 }   // room for the name
+        return canli.kanat ?? SaatTarih.genislik(tarihYazi) + PilRozeti.genislik + 5 + 24
+    }
 
     private func saatiYenile(_ an: Date) {
         let s = SaatTarih.saat(an), t = SaatTarih.tarih(an)
@@ -166,7 +180,7 @@ final class Durum: ObservableObject {
         takvim.basla()
         pilAyar.basla()
         indirmeler.bitti = { [weak self] ad in
-            self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: ad, ek: "İndi", renk: .green), saniye: 4)
+            self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: ad, ek: L("İndi", "Done"), renk: .green), saniye: 4)
         }
         indirmeler.basla()
         surecler.bitti = { [weak self] i in
@@ -174,26 +188,26 @@ final class Durum: ObservableObject {
             self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: i.ad, ek: sureKisa(i.gecen), renk: .green), saniye: 10)
         }
         cihazlar.azaldi = { [weak self] c in
-            self?.goster(Gosterge(ikon: c.ikon, metin: c.ad, ek: "%\(c.yuzde ?? 0)", renk: .red), saniye: 6)
+            self?.goster(Gosterge(ikon: c.ikon, metin: c.ad, ek: Y(c.yuzde ?? 0), renk: .red), saniye: 6)
         }
         cihazlar.oku()
         araclar.goster = { [weak self] g, s in self?.goster(g, saniye: s) }
         araclar.paneliKapat = { [weak self] in self?.kapatIste?() }
         sayac.bitti = { [weak self] in
             NSSound(named: "Glass")?.play()
-            self?.goster(Gosterge(ikon: "timer", metin: "Süre", ek: "Doldu", renk: .orange), saniye: 6)
+            self?.goster(Gosterge(ikon: "timer", metin: L("Süre", "Timer"), ek: L("Doldu", "Done"), renk: .orange), saniye: 6)
         }
         ses.sesDegisti = { [weak self] v, sessiz in
             let ikon = sessiz || v == 0 ? "speaker.slash.fill" : (v < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
             self?.goster(Gosterge(ikon: ikon, oran: sessiz ? 0 : v), saniye: 1.5)
         }
         ses.kulaklikBaglandi = { [weak self] ad in
-            self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: "Bağlı"), saniye: 3)
-            // Kulaklık pilini bağlandıktan birkaç saniye sonra bildirir.
+            self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: L("Bağlı", "Connected")), saniye: 3)
+            // Headphones report their battery a few seconds after connecting.
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                 self?.cihazlar.oku { l in
                     guard let y = l.first(where: { PilKaynaklari.ayni($0.ad, ad) })?.yuzde else { return }
-                    self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: "%\(y)", renk: y <= 20 ? .red : .green), saniye: 4)
+                    self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: Y(y), renk: y <= 20 ? .red : .green), saniye: 4)
                 }
             }
         }
@@ -203,7 +217,7 @@ final class Durum: ObservableObject {
         }
         parlaklik.basla()
 
-        // Fiş takılıp çıkarılınca sistem hemen haber verir.
+        // macOS notifies as soon as the charger is plugged in or out.
         let ben = Unmanaged.passUnretained(self).toOpaque()
         if let kaynak = IOPSNotificationCreateRunLoopSource({ ptr in
             guard let ptr else { return }
@@ -236,7 +250,7 @@ final class Durum: ObservableObject {
 
     func airDrop() {
         guard !raf.isEmpty, let s = NSSharingService(named: .sendViaAirDrop), s.canPerform(withItems: raf) else {
-            goster(Gosterge(ikon: "xmark.circle.fill", metin: "AirDrop", ek: "Kapalı", renk: .red), saniye: 2)
+            goster(Gosterge(ikon: "xmark.circle.fill", metin: "AirDrop", ek: L("Kapalı", "Off"), renk: .red), saniye: 2)
             return
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -244,15 +258,15 @@ final class Durum: ObservableObject {
     }
 
     func ornekDoldur() {
-        parca = "Gece vapuru"; sanatci = "Örnek sanatçı"; caliyor = true
+        parca = L("Gece vapuru", "Night ferry"); sanatci = L("Örnek sanatçı", "Sample artist"); caliyor = true
         sureSn = 221; konumSn = 84; konumAni = Date(); pil = 82
         vurgu = Color(red: 0.95, green: 0.64, blue: 0.49)
         raf = [URL(fileURLWithPath: "/System/Applications/Calendar.app"), URL(fileURLWithPath: "/etc/hosts")]
         let b = Date().addingTimeInterval(1800)
         takvim.izinli = true
-        takvim.siradaki = Toplanti(baslik: "Haftalık toplantı", basla: b, bitis: b.addingTimeInterval(1800),
+        takvim.siradaki = Toplanti(baslik: L("Haftalık toplantı", "Weekly meeting"), basla: b, bitis: b.addingTimeInterval(1800),
                                    baglanti: URL(string: "https://meet.google.com/"))
-        pano.ekle("Kopyalanan uzun bir metin örneği, kartta birkaç satıra yayılır.")
+        pano.ekle(L("Kopyalanan uzun bir metin örneği, kartta birkaç satıra yayılır.", "A longer piece of copied text, shortened to fit the row."))
         pano.ekle("0212 000 00 00")
         hava.ornekYer()
         surecler.dondur = true
@@ -260,16 +274,16 @@ final class Durum: ObservableObject {
             .init(id: "23", derece: 8, ikon: "cloud.rain.fill"), .init(id: "00", derece: 8, ikon: "cloud.rain.fill"),
             .init(id: "01", derece: 7, ikon: "cloud.fill"), .init(id: "02", derece: 6, ikon: "moon.stars.fill")])
         takvim.liste = [takvim.siradaki!,
-                        Toplanti(baslik: "Tedarikçi görüşmesi", basla: b.addingTimeInterval(7200), bitis: b.addingTimeInterval(9000))]
+                        Toplanti(baslik: L("Tedarikçi görüşmesi", "Supplier call"), basla: b.addingTimeInterval(7200), bitis: b.addingTimeInterval(9000))]
         ["#86A873", "#2F4858", "#E8C07D", "#C8553D"].forEach(araclar.renkEkle)
         claude.okundu = true
         claude.token = 1_240_000
         claude.oturumlar = [
-            .init(id: "1", proje: "ornek-ajan", hal: .bekliyor, sonHareket: Date().addingTimeInterval(-130)),
+            .init(id: "1", proje: L("ornek-ajan", "sample-agent"), hal: .bekliyor, sonHareket: Date().addingTimeInterval(-130)),
             .init(id: "2", proje: "centik", hal: .calisiyor, sonHareket: Date()),
             .init(id: "3", proje: "kimodo", hal: .bitti, sonHareket: Date().addingTimeInterval(-900))]
-        notlar.ekle("Kargo iadesini unutma")
-        notlar.ekle("Akşam lens temizleme bezi al")
+        notlar.ekle(L("Kargo iadesini unutma", "Return the parcel"))
+        notlar.ekle(L("Akşam lens temizleme bezi al", "Buy a lens cloth tonight"))
     }
 
     private var oynatici: Oynatici?
@@ -303,12 +317,12 @@ final class Durum: ObservableObject {
         ilkParcayiSor()
     }
 
-    private var kapakParcasi = ""     // kapağı yüklü olan parça
+    private var kapakParcasi = ""     // the track whose cover is loaded
 
     func guncelle(_ o: Oynatici, ad: String, kisi: String, hal: String,
                   kimlik: String = "", sure: Double? = nil, konum: Double? = nil) {
         let caliyorMu = hal.lowercased() == "playing"
-        // Duran bir oynatıcı, o an çalan diğerinin bilgisini ezmesin.
+        // A paused player must not overwrite the one that is playing.
         if !caliyorMu, caliyor, let aktif = oynatici, aktif != o { return }
         oynatici = o
         caliyor = caliyorMu
@@ -324,14 +338,14 @@ final class Durum: ObservableObject {
             if let sure { sureSn = sure }
             if let konum { konumSn = konum; konumAni = Date() }
             if anahtar != kapakParcasi {
-                kapak = nil      // önceki şarkının kapağı yeni şarkıda görünmesin
+                kapak = nil      // never show the previous cover for a new track
                 if o == .spotify { spotifyKapagi(kimlik) }
             }
             ayrintiSor(o)
         }
     }
 
-    // MARK: Konum, süre ve kapak
+    // MARK: Position, duration and cover
 
     func konum(_ an: Date) -> Double {
         let gecen = caliyor ? an.timeIntervalSince(konumAni) : 0
@@ -398,14 +412,14 @@ final class Durum: ObservableObject {
 
     private var anahtar: String { parca + "\n" + sanatci }
 
-    /// İzin gerektirmeyen yol: Spotify'ın herkese açık önizleme servisi.
+    /// Needs no permission: Spotify's public preview service.
     private func spotifyKapagi(_ kimlik: String) {
         guard let adres = SpotifyKapak.adres(kimlik) else { return }
         let istenen = anahtar
         Task { @MainActor in
             do {
                 var (veri, yanit) = try await URLSession.shared.data(from: adres)
-                if SpotifyKapak.resim(veri) == nil {      // servis geçici olarak yanıt vermemiş olabilir
+                if SpotifyKapak.resim(veri) == nil {      // the service may be temporarily unavailable
                     try await Task.sleep(nanoseconds: 3_000_000_000)
                     guard self.anahtar == istenen, self.kapak == nil else { return }
                     (veri, yanit) = try await URLSession.shared.data(from: adres)
@@ -439,7 +453,7 @@ final class Durum: ObservableObject {
         if let renk = Self.ortalamaRenk(g) { vurgu = renk }
     }
 
-    /// Kapağın ortalama rengini siyah üstünde okunacak kadar parlatır.
+    /// Brightens the average color of the cover until it reads on black.
     private static func ortalamaRenk(_ g: NSImage) -> Color? {
         guard let cg = g.cgImage(forProposedRect: nil, context: nil, hints: nil),
               let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
@@ -458,7 +472,7 @@ final class Durum: ObservableObject {
                      brightness: Double(max(n.brightnessComponent, 0.85)))
     }
 
-    // MARK: Raf
+    // MARK: Shelf
 
     func rafaEkle(_ url: URL) {
         if !raf.contains(url) { raf.append(url) }
@@ -493,42 +507,46 @@ final class Durum: ObservableObject {
             pil = d["Current Capacity"] as? Int ?? pil
             let yeni = (d["Power Source State"] as? String) == "AC Power"
             if pilOkundu, yeni != sarjda {
-                goster(Gosterge(ikon: yeni ? "bolt.fill" : "battery.50", metin: yeni ? "Şarjda" : "Pilde",
-                                ek: "%\(pil)", renk: yeni ? .green : .white), saniye: 2.5)
+                goster(Gosterge(ikon: yeni ? "bolt.fill" : "battery.50", metin: yeni ? L("Şarjda", "Charging") : L("Pilde", "On battery"),
+                                ek: Y(pil), renk: yeni ? .green : .white), saniye: 2.5)
             }
             sarjda = yeni
             doluyor = d["Is Charging"] as? Bool ?? false
             let dk = d[doluyor ? "Time to Full Charge" : "Time to Empty"] as? Int ?? 0
             pilKalan = dk > 0 && (doluyor || !yeni) ? dk : nil
+            sistem.kalanDakika = pilKalan        // same time on both screens
             pilOkundu = true
         }
     }
 }
 
-// MARK: - Saat ve tarih
+// MARK: - Clock and date
 
 enum SaatTarih {
-    private static func bicim(_ b: String) -> DateFormatter {
+    private static func bicim(_ dil: Locale, _ sablon: String, serbest: Bool = false) -> DateFormatter {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "tr_TR")
-        f.dateFormat = b
+        f.locale = dil
+        if serbest { f.setLocalizedDateFormatFromTemplate(sablon) } else { f.dateFormat = sablon }
         return f
     }
-    private static let saatBicimi = bicim("HH:mm")
-    private static let tarihBicimi = bicim("d MMM, EEE")
+    private static let tr = Locale(identifier: "tr_TR")
+    private static let trSaat = bicim(tr, "HH:mm"), trTarih = bicim(tr, "d MMM, EEE")
+    // Outside Turkish, the time follows the Mac's 12 or 24 hour setting.
+    private static let enSaat = bicim(.current, "jmm", serbest: true)
+    private static let enTarih = bicim(Locale(identifier: "en_US"), "EEE, MMM d")
 
-    static func saat(_ d: Date) -> String { saatBicimi.string(from: d) }
-    static func tarih(_ d: Date) -> String { tarihBicimi.string(from: d) }
+    static func saat(_ d: Date) -> String { (Dil.turkce ? trSaat : enSaat).string(from: d) }
+    static func tarih(_ d: Date) -> String { (Dil.turkce ? trTarih : enTarih).string(from: d) }
     static func genislik(_ m: String) -> CGFloat {
         (m as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)])
             .width.rounded(.up)
     }
 }
 
-// MARK: - Spotify kapağı ve günlük
+// MARK: - Spotify cover and log
 
 enum SpotifyKapak {
-    /// "spotify:track:KİMLİK" biçiminden önizleme adresi. Yerel dosya ve reklamlarda nil.
+    /// Preview address from "spotify:track:ID". nil for local files and ads.
     static func adres(_ kimlik: String) -> URL? {
         let p = kimlik.components(separatedBy: ":")
         guard p.count == 3, p[0] == "spotify", ["track", "episode"].contains(p[1]), !p[2].isEmpty,
@@ -543,7 +561,7 @@ enum SpotifyKapak {
     }
 }
 
-/// Yalnızca hatalar, şarkı adı yazılmaz: ~/Library/Logs/Centik.log
+/// Errors only, no track names: ~/Library/Logs/Centik.log
 enum Gunluk {
     static func yaz(_ m: String) {
         let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Centik.log")
@@ -584,9 +602,9 @@ enum Betik {
     }
 }
 
-// MARK: - Görünüm
+// MARK: - Views
 
-/// Üst köşeleri ekran kenarına doğru açılan, alt köşeleri yuvarlak çentik şekli.
+/// Notch shape: the top corners flare out to the screen edge, the bottom ones are rounded.
 struct CentikSekli: Shape {
     var ust: CGFloat
     var alt: CGFloat
@@ -617,7 +635,7 @@ struct SesCubuklari: View {
     var renk: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !caliyor)) { t in
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !caliyor || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)) { t in
             let an = t.date.timeIntervalSinceReferenceDate
             HStack(spacing: 2.5) {
                 ForEach(0..<4, id: \.self) { i in
@@ -660,7 +678,7 @@ struct Kapak: View {
     }
 }
 
-/// Yüzde ve yanında küçük pil simgesi. Şarjda yeşil, düşük güçte sarı, azalınca kırmızı.
+/// Percentage with a small battery. Green while charging, yellow in Low Power Mode, red when low.
 struct PilRozeti: View {
     var yuzde: Int
     var sarjda: Bool
@@ -684,6 +702,11 @@ struct PilRozeti: View {
                 ZStack(alignment: .leading) {
                     Rectangle().fill(renk.opacity(0.35))
                     Rectangle().fill(renk).frame(width: Self.en * CGFloat(min(max(yuzde, 0), 100)) / 100)
+                    if sarjda {
+                        // Charging should not rely on color alone.
+                        Image(systemName: "bolt.fill").font(.system(size: 6.5, weight: .black)).foregroundColor(.black)
+                            .frame(width: Self.en)
+                    }
                 }
                 .frame(width: Self.en, height: Self.boy)
                 .clipShape(RoundedRectangle(cornerRadius: 2.7, style: .continuous))
@@ -692,7 +715,7 @@ struct PilRozeti: View {
         }
         .frame(width: Self.genislik, alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Pil yüzde \(yuzde)" + (sarjda ? ", şarjda" : ""))
+        .accessibilityLabel(L("Pil yüzde \(yuzde)", "Battery \(yuzde) percent") + (sarjda ? L(", şarjda", ", charging") : "") + (dusukGuc ? L(", düşük güç", ", low power") : ""))
     }
 }
 
@@ -731,15 +754,15 @@ struct CentikGorunumu: View {
         }
         .onChange(of: d.hedefte) { _, yeni in d.suruklemeDegisti?(yeni) }
         .foregroundColor(.white)
-        .animation(.spring(response: Ayar.sure, dampingFraction: 0.8), value: d.acik)
-        .animation(.spring(response: Ayar.sure, dampingFraction: 0.85), value: d.acikBoyut.height)
+        .animation(Ayar.hareket, value: d.acik)
+        .animation(Ayar.hareket, value: d.acikBoyut.height)
         .animation(.easeInOut(duration: 0.3), value: d.canli)
         .animation(.easeInOut(duration: 0.2), value: d.sekme)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea()
     }
 
-    // Kapalı: çentiğin solunda ve sağında birer parça
+    // Closed: one piece on each side of the notch
     private var kapaliIcerik: some View {
         HStack(spacing: 0) {
             switch d.canli {
@@ -747,8 +770,9 @@ struct CentikGorunumu: View {
                 if let g = d.gosterge {
                     HStack(spacing: 6) {
                         Image(systemName: g.ikon).foregroundColor(g.renk)
-                        Text(g.metin).lineLimit(1)
+                        Text(g.metin).lineLimit(1).truncationMode(.middle)
                     }
+                    .frame(width: d.kanat - 21, alignment: .leading)
                     Spacer(minLength: d.centik.width)
                     if let o = g.oran {
                         ZStack(alignment: .leading) {
@@ -757,23 +781,15 @@ struct CentikGorunumu: View {
                         }
                         .frame(width: 62, height: 5)
                     } else {
-                        Text(g.ek).foregroundColor(g.renk)
+                        Text(g.ek).foregroundColor(g.renk).lineLimit(1).frame(maxWidth: d.kanat - 21, alignment: .trailing)
                     }
                 }
             case .toplanti:
-                Image(systemName: "calendar").foregroundColor(.orange)
-                Spacer()
-                Text(sureYaz(d.toplantiyaKalan ?? 0)).foregroundColor(.orange)
+                sureli("calendar", sureYaz(d.toplantiyaKalan ?? 0), .orange)
             case .sayac:
-                Image(systemName: d.sayac.calisiyor ? "timer" : "pause.fill").foregroundColor(.orange)
-                Spacer()
-                Text(sureYaz(d.sayac.kalan(max(d.simdi, Date())))).foregroundColor(.orange)
+                sureli(d.sayac.calisiyor ? "timer" : "pause.fill", sureYaz(d.sayac.kalan(max(d.simdi, Date()))), .orange)
             case .indirme:
-                Image(systemName: "arrow.down.circle.fill").foregroundColor(.cyan).padding(.trailing, 6)
-                Text(d.indirmeler.suan?.ad ?? "").lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: d.centik.width)
-                Text("%\(Int((d.indirmeler.suan?.oran ?? 0) * 100))").foregroundColor(.cyan)
-                    .frame(width: 80, alignment: .trailing)
+                sureli("arrow.down.circle.fill", Y(Int((d.indirmeler.suan?.oran ?? 0) * 100)), .cyan)
             case .muzik, .bos:
                 if d.caliyor { Kapak(d: d, boy: 21).padding(.trailing, 7) }
                 Text(d.saatYazi)
@@ -785,6 +801,16 @@ struct CentikGorunumu: View {
         .font(.system(size: 12, weight: .semibold).monospacedDigit())
         .padding(.horizontal, d.canli.kanat == nil ? 12 : 15)
         .frame(height: d.centik.height)
+    }
+
+    /// During a running task the clock and battery stay, the task replaces the date.
+    @ViewBuilder private func sureli(_ ikon: String, _ yazi: String, _ renk: Color) -> some View {
+        if d.caliyor { Kapak(d: d, boy: 21).padding(.trailing, 7) }
+        Text(d.saatYazi)
+        Spacer(minLength: d.centik.width)
+        Image(systemName: ikon).foregroundColor(renk).padding(.trailing, 5)
+        Text(yazi).foregroundColor(renk).fixedSize()
+        PilRozeti(yuzde: d.pil, sarjda: d.sarjda, dusukGuc: d.pilAyar.dusukGuc).padding(.leading, 5)
     }
 
     private var acikIcerik: some View {
@@ -820,23 +846,33 @@ struct CentikGorunumu: View {
         .frame(width: d.acikBoyut.width, height: d.acikBoyut.height)
     }
 
-    // Ortası gerçek çentiğin arkasında kaldığı için boş.
+    // The middle is empty because it sits behind the real notch.
     private var ustSerit: some View {
         HStack(spacing: 2) {
-            sekmeDugmesi("music.note", "Müzik", .muzik)
-            sekmeDugmesi("calendar", "Bugün", .bugun)
-            sekmeDugmesi("tray.fill", "Dosya rafı", .raf)
-            sekmeDugmesi("square.and.pencil", "Notlar ve pano", .not)
-            sekmeDugmesi("wrench.and.screwdriver.fill", "Araçlar", .araclar)
-            sekmeDugmesi("gauge.with.dots.needle.50percent", "Sistem", .sistem)
-            sekmeDugmesi("sparkles", "Claude oturumları", .claude)
+            sekmeDugmesi("music.note", L("Müzik", "Music"), .muzik)
+            sekmeDugmesi("calendar", L("Bugün", "Today"), .bugun)
+            sekmeDugmesi("tray.fill", L("Dosya rafı", "File shelf"), .raf)
+            sekmeDugmesi("square.and.pencil", L("Notlar ve pano", "Notes and clipboard"), .not)
+            sekmeDugmesi("wrench.and.screwdriver.fill", L("Araçlar", "Tools"), .araclar)
+            sekmeDugmesi("gauge.with.dots.needle.50percent", L("Sistem", "System"), .sistem)
+            sekmeDugmesi("sparkles", L("Claude oturumları", "Claude sessions"), .claude)
             Spacer()
+            if let g = d.gosterge {
+                // Results are visible with the panel open too, such as "Copied" or "Failed".
+                HStack(spacing: 6) {
+                    Image(systemName: g.ikon).foregroundColor(g.renk)
+                    if !g.metin.isEmpty { Text(g.metin).lineLimit(1).truncationMode(.middle) }
+                    Text(g.oran.map { Y(Int(($0 * 100).rounded())) } ?? g.ek).foregroundColor(g.renk).fixedSize()
+                }
+                .frame(maxWidth: 200, alignment: .trailing)
+                .padding(.trailing, 8)
+            } else {
             TimelineView(.everyMinute) { t in
-                Text(t.date, format: .dateTime.hour().minute())
+                Text(SaatTarih.saat(t.date))
             }
             Button { d.sekme = .pil } label: {
                 HStack(spacing: 4) {
-                    Text("%\(d.pil)").foregroundColor(.white.opacity(d.sekme == .pil ? 1 : 0.6))
+                    Text(Y(d.pil)).foregroundColor(.white.opacity(d.sekme == .pil ? 1 : 0.6))
                     Image(systemName: d.sarjda ? "bolt.fill" : pilSimgesi)
                         .foregroundColor(d.sarjda ? .green : (d.pil <= 20 ? .red : .white.opacity(0.6)))
                 }
@@ -845,13 +881,20 @@ struct CentikGorunumu: View {
                 .background(Capsule().fill(Color.white.opacity(d.sekme == .pil ? 0.16 : 0)))
                 .contentShape(Capsule())
             }
-            .buttonStyle(.plain).help("Pil ayarları").accessibilityLabel("Pil, yüzde \(d.pil)")
-            Button { NSApp.terminate(nil) } label: {
-                Image(systemName: "power").foregroundColor(.white.opacity(0.4))
+            .buttonStyle(.plain).help(L("Pil", "Battery")).accessibilityLabel(L("Pil, yüzde \(d.pil)", "Battery, \(d.pil) percent"))
+            }
+            Button { d.cikis() } label: {
+                Group {
+                    if d.cikisOnay { Text(L("Çık?", "Quit?")).foregroundColor(.white) }
+                    else { Image(systemName: "power").foregroundColor(.white.opacity(0.6)) }
+                }
+                .frame(width: d.cikisOnay ? 40 : 26, height: 22)
+                .background(Capsule().fill(d.cikisOnay ? Color.red : Color.clear))
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.leading, 6)
-            .accessibilityLabel("Çıkış")
+            .help(L("Çentik'ten çık", "Quit Centik"))
+            .accessibilityLabel(d.cikisOnay ? L("Çıkmayı onayla", "Confirm quit") : L("Çentik'ten çık", "Quit Centik"))
         }
         .font(.system(size: 12, weight: .medium).monospacedDigit())
     }
@@ -880,6 +923,7 @@ struct CentikGorunumu: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(ad)
+        .accessibilityAddTraits(secili ? .isSelected : [])
         .help(ad)
     }
 
@@ -893,9 +937,9 @@ struct CentikGorunumu: View {
             VStack(alignment: .leading, spacing: 9) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(d.parca.isEmpty ? "Çalan bir şey yok" : d.parca)
+                        Text(d.parca.isEmpty ? L("Çalan bir şey yok", "Nothing playing") : d.parca)
                             .font(.system(size: 16, weight: .semibold))
-                        Text(d.parca.isEmpty ? "Spotify veya Apple Music'te bir şey aç" : d.sanatci)
+                        Text(d.parca.isEmpty ? L("Spotify veya Apple Music'te bir şey aç", "Play something in Spotify or Apple Music") : d.sanatci)
                             .font(.system(size: 13))
                             .foregroundColor(.white.opacity(0.6))
                     }
@@ -905,11 +949,11 @@ struct CentikGorunumu: View {
                 }
                 ilerleme
                 HStack(spacing: 26) {
-                    dugme("backward.fill", 17, "Önceki") { d.komut("previous track") }
-                    dugme(d.caliyor ? "pause.fill" : "play.fill", 24, "Oynat veya duraklat") {
+                    dugme("backward.fill", 17, L("Önceki", "Previous")) { d.komut("previous track") }
+                    dugme(d.caliyor ? "pause.fill" : "play.fill", 24, L("Oynat veya duraklat", "Play or pause")) {
                         d.komut("playpause")
                     }
-                    dugme("forward.fill", 17, "Sonraki") { d.komut("next track") }
+                    dugme("forward.fill", 17, L("Sonraki", "Next")) { d.komut("next track") }
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -933,6 +977,13 @@ struct CentikGorunumu: View {
                     .onTapGesture { yer in
                         d.konumaGit(Double(yer.x / max(g.size.width, 1)))
                     }
+                    .accessibilityElement()
+                    .accessibilityLabel(L("Şarkı konumu", "Track position"))
+                    .accessibilityValue("\(saat(k)) / \(saat(d.sureSn))")
+                    .accessibilityAdjustableAction { yon in
+                        guard d.sureSn > 0 else { return }
+                        d.konumaGit((k + (yon == .increment ? 10 : -10)) / d.sureSn)
+                    }
                 }
                 .frame(height: 14)
                 Text(saat(d.sureSn))
@@ -954,7 +1005,7 @@ struct CentikGorunumu: View {
             if d.raf.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 22))
-                    Text("Dosyaları buraya bırak").font(.system(size: 13))
+                    Text(L("Dosyaları buraya bırak", "Drop files here")).font(.system(size: 13))
                 }
                 .foregroundColor(.white.opacity(0.6))
             } else {
@@ -967,7 +1018,7 @@ struct CentikGorunumu: View {
                     }
                     VStack(spacing: 8) {
                         Hap(ad: "AirDrop", dolu: true) { d.airDrop() }
-                        Hap(ad: "Temizle") { d.raf.removeAll() }
+                        Hap(ad: L("Temizle", "Clear")) { d.raf.removeAll() }
                     }
                     .padding(.horizontal, 14)
                 }
@@ -1004,12 +1055,12 @@ struct CentikGorunumu: View {
     }
 }
 
-// MARK: - Pencere
+// MARK: - Window
 
 final class CentikPaneli: NSPanel {
-    // Not yazabilmek için klavyeyi alabilmeli.
+    // Must be able to take the keyboard for notes.
     override var canBecomeKey: Bool { true }
-    // Sistem pencereyi menü çubuğunun altına itmesin.
+    // Stops macOS from pushing the window below the menu bar.
     override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
 }
 
@@ -1036,7 +1087,7 @@ final class FareAlani: NSView {
     override func mouseExited(with event: NSEvent) { degisti?() }
 }
 
-// MARK: - Uygulama
+// MARK: - App
 
 @MainActor
 final class Uygulama: NSObject, NSApplicationDelegate {
@@ -1044,6 +1095,7 @@ final class Uygulama: NSObject, NSApplicationDelegate {
     private(set) var panel: CentikPaneli!
     var fareKonumu: () -> NSPoint = { NSEvent.mouseLocation }
     private var kapatma: DispatchWorkItem?
+    private var bekleyen: DispatchWorkItem?
     private var izleme: AnyCancellable?
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -1051,6 +1103,7 @@ final class Uygulama: NSObject, NSApplicationDelegate {
                              styleMask: [.borderless, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         panel.becomesKeyOnlyIfNeeded = true
+        panel.allowsToolTipsWhenApplicationIsInactive = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -1071,7 +1124,7 @@ final class Uygulama: NSObject, NSApplicationDelegate {
             self?.durum.notlar.odakIste += 1
         }
         durum.kapatIste = { [weak self] in self?.kapat() }
-        // Kapalı içerik değişince pencere ona göre genişler veya daralır.
+        // The window grows or shrinks when the closed content changes.
         izleme = durum.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.pencereyiAyarla()
         }
@@ -1120,9 +1173,20 @@ final class Uygulama: NSObject, NSApplicationDelegate {
         let icinde = cerceve(acik: durum.acik)
             .insetBy(dx: -1, dy: -1)
             .contains(fareKonumu())
+        bekleyen?.cancel()
+        bekleyen = nil
         guard icinde != durum.acik else { return }
-        if !icinde, (panel.isKeyWindow && !durum.notlar.taslak.isEmpty) || durum.hedefte { return }   // not yazılıyor veya dosya sürükleniyor
-        if icinde { ac() } else { kapat() }
+        if !icinde, (panel.isKeyWindow && !durum.notlar.taslak.isEmpty) || durum.hedefte { return }   // writing a note or dragging a file
+        // Do not open on the way to a menu, do not close on a small slip.
+        let is_ = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.bekleyen = nil
+            guard self.cerceve(acik: self.durum.acik).insetBy(dx: -1, dy: -1).contains(self.fareKonumu()) == icinde,
+                  icinde != self.durum.acik else { return }
+            if icinde { self.ac() } else { self.kapat() }
+        }
+        bekleyen = is_
+        DispatchQueue.main.asyncAfter(deadline: .now() + (icinde ? 0.12 : 0.25), execute: is_)
     }
 
     private func surukleme(_ uzerinde: Bool) {
@@ -1130,7 +1194,7 @@ final class Uygulama: NSObject, NSApplicationDelegate {
             durum.sekme = .raf
             if !durum.acik { ac() }
         } else {
-            // Pencere büyürken hedef bir an kaybolabiliyor, o yüzden biraz bekle.
+            // The drop target can vanish briefly while the window grows, so wait a little.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                 guard let self, !self.durum.hedefte else { return }
                 self.fareyiDegerlendir()
@@ -1146,16 +1210,16 @@ final class Uygulama: NSObject, NSApplicationDelegate {
 
     private func kapat() {
         durum.acik = false
-        if durum.sekme == .ayna { durum.sekme = .araclar }   // kamera kendiliğinden açılmasın
+        if durum.sekme == .ayna { durum.sekme = .araclar }   // the camera must not start by itself
         if panel.isKeyWindow {
-            // Klavyeyi önceki uygulamaya geri ver.
+            // Give the keyboard back to the previous app.
             panel.orderOut(nil)
             panel.orderFrontRegardless()
         }
         pencereyiAyarla()
     }
 
-    /// Büyürken hemen, küçülürken animasyon bittikten sonra.
+    /// Grows at once, shrinks after the animation.
     private func pencereyiAyarla() {
         let hedef = cerceve(acik: durum.acik)
         if hedef.width >= panel.frame.width, hedef.height >= panel.frame.height {

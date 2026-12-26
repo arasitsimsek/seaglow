@@ -2,11 +2,11 @@ import AppKit
 import CoreBluetooth
 import IOKit
 
-/// Bağlı cihazların pilini birden çok kaynaktan toplar.
+/// Collects battery levels of connected devices from several sources.
 enum PilKaynaklari {
     struct Olcum: Equatable { var ad: String; var yuzde: Int; var sarjda = false }
 
-    /// macOS'in bildiği aksesuar pilleri: Android ve diğer markaların kulaklıkları da buraya düşer.
+    /// Accessory batteries known to macOS: headphones made for Android and other brands show up here too.
     static func aksesuarlar(_ cikti: String) -> [Olcum] {
         let kalip = try! NSRegularExpression(pattern: #"^\s*-(.+?)\s+\(id=\d+\)\s+(\d{1,3})%;[ \t]*([^;\n]*)"#, options: .anchorsMatchLines)
         return kalip.matches(in: cikti, range: NSRange(cikti.startIndex..., in: cikti)).compactMap { m in
@@ -18,7 +18,7 @@ enum PilKaynaklari {
         }
     }
 
-    /// Magic Mouse, Magic Keyboard ve bazı diğer klavye ve fareler.
+    /// Magic Mouse, Magic Keyboard and some other keyboards and mice.
     static func hid() -> [Olcum] {
         var it: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("AppleDeviceManagementHIDEventService"), &it) == KERN_SUCCESS else { return [] }
@@ -41,7 +41,7 @@ enum PilKaynaklari {
         return t(a) == t(b)
     }
 
-    /// Bağlı cihaz listesine ölçümleri işler. Listede olmayan ölçümler de cihaz olarak eklenir.
+    /// Merges readings into the connected device list. Readings without a match are added as devices.
     static func birlestir(_ cihazlar: [Cihaz], _ olcumler: [Olcum]) -> [Cihaz] {
         var l = cihazlar
         for o in olcumler {
@@ -62,7 +62,7 @@ enum PilKaynaklari {
     }
 }
 
-/// Bluetooth LE'nin standart pil servisi. Bluetooth izni ister, izin verilmeden hiç başlatılmaz.
+/// The standard Bluetooth LE battery service. Needs Bluetooth access and never starts without it.
 @MainActor
 final class BlePil: NSObject, @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     private static let servis = CBUUID(string: "180F"), ozellik = CBUUID(string: "2A19")
@@ -75,7 +75,7 @@ final class BlePil: NSObject, @preconcurrency CBCentralManagerDelegate, @preconc
 
     func oku() {
         guard let m = merkez else {
-            merkez = CBCentralManager(delegate: self, queue: .main)     // izin sorusu burada çıkar
+            merkez = CBCentralManager(delegate: self, queue: .main)     // the permission prompt appears here
             return
         }
         guard m.state == .poweredOn else { return }
@@ -102,7 +102,7 @@ final class BlePil: NSObject, @preconcurrency CBCentralManagerDelegate, @preconc
     }
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error e: Error?) {
         guard e == nil, let v = c.value, v.count == 1, v[0] <= 100 else { return }
-        olcumler[p.identifier] = .init(ad: p.name ?? "Bluetooth cihazı", yuzde: Int(v[0]))
+        olcumler[p.identifier] = .init(ad: p.name ?? L("Bluetooth cihazı", "Bluetooth device"), yuzde: Int(v[0]))
         degisti?()
     }
 }

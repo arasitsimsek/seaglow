@@ -1,8 +1,8 @@
 import Foundation
 import IOBluetooth
 
-/// Galaxy Buds'ın durum mesajlarını okur. Kulaklığa hiçbir komut göndermez.
-/// Çerçeve: FD, 2 bayt başlık (ilk 10 bit uzunluk), mesaj no, içerik, 2 bayt CRC, DD.
+/// Reads the status messages of Galaxy Buds. Never sends a command to them.
+/// Frame: FD, 2-byte header (first 10 bits are the length), message ID, payload, 2-byte CRC, DD.
 enum SamsungMesaj {
     struct Pil: Equatable { var sol: Int?; var sag: Int?; var kutu: Int? }
 
@@ -12,7 +12,7 @@ enum SamsungMesaj {
         }
     }
 
-    /// Tampondaki tamamlanmış mesajları ayırır, yarım kalanı tamponda bırakır.
+    /// Splits off the complete messages and leaves a partial one in the buffer.
     static func ayir(_ t: inout [UInt8]) -> [(no: UInt8, icerik: [UInt8])] {
         var l: [(UInt8, [UInt8])] = []
         while let i = t.firstIndex(of: 0xFD) {
@@ -31,7 +31,7 @@ enum SamsungMesaj {
         return l
     }
 
-    /// 0x60 kısa durum, 0x61 geniş durum. 0 ve 100'ün üstü "bilinmiyor" demek.
+    /// 0x60 is the short status, 0x61 the extended one. 0 and values above 100 mean unknown.
     static func pil(_ no: UInt8, _ i: [UInt8]) -> Pil? {
         let k: Int
         switch no {
@@ -62,7 +62,7 @@ final class SamsungBuds: NSObject, IOBluetoothRFCOMMChannelDelegate {
     func basla() {
         cihaz = IOBluetoothDevice(addressString: adres)
         guard let c = cihaz, c.performSDPQuery(self) == kIOReturnSuccess else { return ac() }
-        // Sorgu yanıt vermezse önbellekteki kayıtla dene.
+        // If the query never answers, try the cached record.
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             if self?.kanal == nil, self?.deneme == 0 { self?.ac() }
         }
@@ -79,7 +79,7 @@ final class SamsungBuds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         let u = Self.kimlik.withUnsafeBytes { IOBluetoothSDPUUID(bytes: $0.baseAddress!, length: 16) }
         guard let kayit = cihaz?.getServiceRecord(for: u) else {
             if deneme < 3 { return tekrar() }
-            bitti = true           // Samsung kulaklık değil ya da bu servisi sunmuyor
+            bitti = true           // not a Samsung headset, or it does not offer this service
             return gunluk("buds: servis yok")
         }
         var no: BluetoothRFCOMMChannelID = 0
@@ -108,7 +108,7 @@ final class SamsungBuds: NSObject, IOBluetoothRFCOMMChannelDelegate {
         tampon += UnsafeRawBufferPointer(start: data, count: length)
         for m in SamsungMesaj.ayir(&tampon) {
             guard var p = SamsungMesaj.pil(m.no, m.icerik) else { continue }
-            if p.kutu == nil { p.kutu = pil?.kutu }     // kutu yalnızca kulaklık içindeyken bildirir
+            if p.kutu == nil { p.kutu = pil?.kutu }     // the case only reports while a bud is inside
             if p != pil { pil = p; degisti?() }
         }
     }

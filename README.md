@@ -1,63 +1,82 @@
-# Çentik
+# Centik
 
-MacBook çentiğini dinamik adaya çeviren küçük bir macOS uygulaması. Swift ve SwiftUI ile yazıldı, dış bağımlılığı yok.
+A small macOS app that turns the MacBook notch into a dynamic island. Written in Swift and SwiftUI with no external dependencies. "Çentik" is Turkish for "notch".
 
-![Kapalıyken](docs/kapali.png)
-![Müzik](docs/muzik.png)
-![Bugün](docs/bugun.png)
-![Araçlar](docs/araclar.png)
-![Kim ne yiyor](docs/uygulamalar.png)
+![Closed](docs/closed.png)
+![Music](docs/music.png)
+![Today](docs/today.png)
+![Tools](docs/tools.png)
+![Which app uses what](docs/apps.png)
 
-Görüntülerdeki veriler örnektir.
+The screenshots use sample data.
 
-## Özellikler
+## Features
 
-- **Kapalıyken:** saat, tarih, pil, çalan şarkının kapağı. Ses, parlaklık, şarj, kulaklık, indirme ve biten uzun işler için kısa göstergeler.
-- **Müzik:** Spotify ve Apple Music kontrolü, kapak, ilerleme çubuğu.
-- **Bugün:** bulunduğun şehrin hava durumu, günün planı, toplantıya katılma düğmesi, zamanlayıcı.
-- **Dosya rafı:** sürükle bırak, AirDrop.
-- **Notlar ve pano:** hızlı not, son 20 kopya (yalnızca bellekte).
-- **Araçlar:** uyanık tut, karanlık mod, ekran alıntısı, ekrandan metin alma, renk seçici, mikrofon, kilit, Kestirmeler, yüzü ortalayan ayna.
-- **Sistem:** işlemci, GPU, bellek, sıcaklık, enerji, disk, ağ. Kutuya tıklayınca hangi uygulamanın ne kadar kullandığı.
-- **Cihaz pilleri:** bağlı Bluetooth cihazları, Galaxy Buds için sol, sağ ve kutu ayrı.
-- **İnternet sayacı:** başlat, duraklat, sıfırla.
-- **Pil:** şarj sınırı, bir seferlik %100 doldurma, düşük güç modu.
-- **Claude Code oturumları:** yerel kayıtlardan durum ve token sayısı.
+- **Closed notch:** clock, date, battery and the cover of the current track. Short indicators for volume, brightness, charging, headphones, downloads and finished long jobs.
+- **Music:** Spotify and Apple Music controls, cover art, seekable progress bar.
+- **Today:** weather for your city, the next 24 hours of your calendar with a join button, timer.
+- **File shelf:** drag files in and out, AirDrop.
+- **Notes and clipboard:** quick notes, the last 20 copied items (kept in memory only).
+- **Tools:** keep awake, dark mode, screenshot, grab text from the screen, color picker, mute mic, lock screen, Shortcuts, and a mirror that keeps your face centered.
+- **System:** CPU, GPU, memory, temperature, energy, disk and network. Click a box to see which apps are using it.
+- **Device batteries:** connected Bluetooth devices, with separate left, right and case levels for Galaxy Buds.
+- **Data counter:** start, pause and reset. Handy on a limited mobile plan.
+- **Battery:** charge limit, one-time charge to 100%, Low Power Mode.
+- **Claude Code sessions:** status and token count from local records.
 
-## Kurulum
+The interface is in Turkish on a Turkish Mac and in English everywhere else.
 
-Çentikli, Apple Silicon bir MacBook ve Apple komut satırı araçları gerekir. Xcode'a gerek yok. macOS 27.4 üzerinde denendi.
+## Install
+
+You need a MacBook with a notch, Apple Silicon and Apple's Command Line Tools. Xcode is not required. Tested on macOS 27.4 only.
 
 ```bash
-xcode-select --install   # araçlar kurulu değilse
+xcode-select --install   # if the tools are not installed yet
 bash kur.sh
 ```
 
-Betik derler, testleri çalıştırır, `Centik.app` oluşturup açar.
+The script builds the app, runs the tests, creates `Centik.app` and opens it.
 
-Gerçek pencere ve servislerle canlı test:
+To test with the real window and services:
 
 ```bash
 ./Centik.app/Contents/MacOS/Centik --canli testler
 ```
 
-Canlı test sesi ve şarj sınırını bir an değiştirip geri alır, 5 MB indirme yapar.
+This briefly changes the volume and the charge limit and puts them back. It also downloads 5 MB.
 
-## İzinler
+## Permissions
 
-Konum, takvim, kamera, Bluetooth, otomasyon (Spotify, Music, System Events) ve ekran kaydı izinleri ilgili özellik kullanılınca istenir. Uygulama geliştirici sertifikasıyla imzalı olmadığı için macOS her derlemeden sonra izinleri yeniden sorabilir.
+Location, calendar, camera, Bluetooth, automation (Spotify, Music, System Events) and screen recording are requested when you use the feature that needs them. The app is not signed with a developer certificate, so macOS may ask again after every build.
 
-## Gizlilik
+## Privacy
 
-Pano, notlar, kamera görüntüsü ve Claude kayıtları Mac'ten çıkmaz. İnternete yalnızca hava durumu (Open-Meteo) ve şarkı kapağı (Spotify) için bağlanır. Hava durumu için konum yaklaşık 1 km'ye yuvarlanarak gönderilir, şehir adını Apple'ın servisi bulur. İzin verilmezse son bilinen yer, o da yoksa İstanbul kullanılır.
+Clipboard, notes, camera frames and Claude records never leave your Mac. The app goes online only for weather (Open-Meteo) and cover art (Spotify). The location sent for weather is rounded to about 1 km, and Apple's geocoding service finds the city name. Without location access it uses the last known place, or Istanbul.
 
-## Bilinen sınırlar
+## Known limits
 
-- Şarj sınırı, parlaklık ve sıcaklık Apple'ın belgelenmemiş arayüzlerini kullanır, bir macOS güncellemesinde bozulabilir.
-- Düşük güç modu her seferinde yönetici onayı ister.
-- Galaxy Buds desteği yalnızca Buds3 Pro ile denendi.
+- The charge limit, brightness and temperature rely on undocumented Apple interfaces and may break with a macOS update.
+- Low Power Mode asks for administrator approval every time.
+- Galaxy Buds support has only been tested with the Buds3 Pro.
 
-## Teşekkür
+## About the code
 
-- Hava durumu verisi: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
-- Galaxy Buds mesaj biçimi: [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient) protokol notları
+Comments are in English. Type, function and file names are in Turkish, and so is the test output.
+
+| File | What it does |
+| --- | --- |
+| `Uygulama.swift` | App, window, state, music and main view |
+| `Sekmeler.swift` | Today, notes, clipboard and mirror tabs |
+| `Araclar.swift` | Tools, app list, devices and Claude tabs |
+| `Sistem.swift` | System measurements |
+| `Izleme.swift` | Processes, downloads, devices, weather, Claude records |
+| `Servisler.swift` | Calendar, timer, clipboard, sound, brightness, camera |
+| `Pil.swift`, `Samsung.swift` | Device batteries, Galaxy Buds |
+| `PilAyar.swift` | Mac battery settings |
+| `VeriSayaci.swift` | Data counter |
+| `Dil.swift` | Interface language |
+
+## Credits
+
+- Weather data: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
+- Galaxy Buds message format: protocol notes of [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient)

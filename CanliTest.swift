@@ -2,7 +2,7 @@ import AppKit
 import EventKit
 import AVFoundation
 
-/// Centik --canli <klasör>: gerçek pencere ve gerçek servislerle test. Sadece fare konumu taklit edilir.
+/// Centik --canli <folder>: tests with the real window and real services. Only the pointer position is faked.
 @MainActor
 enum CanliTest {
     private static var hata = 0
@@ -35,6 +35,7 @@ enum CanliTest {
         bak("Çentik bulundu", ekran.safeAreaInsets.top > 0,
             "çentik \(Int(d.centik.width))x\(Int(d.centik.height)), ekran \(Int(ekran.frame.width))x\(Int(ekran.frame.height))")
         bak("Pencere görünür, menü çubuğunun üstünde", p.isVisible && p.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        for _ in 0..<12 where p.frame != u.cerceve(acik: false) { await bekle(0.25) }
         bak("Kapalı boyut", !d.acik && p.frame == u.cerceve(acik: false), "pencere \(p.frame), beklenen \(u.cerceve(acik: false))")
 
         u.fareKonumu = { iceri }
@@ -71,6 +72,7 @@ enum CanliTest {
         bak("Not alanı klavyeyi alır", p.isKeyWindow && p.firstResponder is NSTextView)
         u.fareKonumu = { disari }
         u.fareyiDegerlendir()
+        await bekle(0.6)
         bak("Yazarken kapanmaz", d.acik)
         d.kapatIste?()
         await bekle(1)
@@ -88,7 +90,7 @@ enum CanliTest {
             u.fareyiDegerlendir()
             await bekle(1)
         }
-        // Spotify'ın gönderdiği bildirimin aynısı, gerçek bir parça kimliğiyle. Çalmayı etkilemez.
+        // Same notification Spotify sends, with a real track ID. Does not affect playback.
         d.guncelle(.spotify, ad: "Kapak testi", kisi: "Çentik", hal: "Paused",
                    kimlik: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", sure: 213, konum: 60)
         for _ in 0..<20 where d.kapak == nil { await bekle(0.5) }
@@ -129,7 +131,7 @@ enum CanliTest {
             d.surecler.olcut = o
             for _ in 0..<3 { d.surecler.olc(liste: true); await bekle(2.2) }
             let l = d.surecler.sirali
-            bak("Kim yiyor: " + o.rawValue, d.surecler.hazir && (o == .disk || !l.isEmpty), l.prefix(3).map { "\($0.ad) \(o.yazi($0))" }.joined(separator: ", "))
+            bak("Kim yiyor: " + o.ad, d.surecler.hazir && (o == .disk || !l.isEmpty), l.prefix(3).map { "\($0.ad) \(o.yazi($0))" }.joined(separator: ", "))
         }
         let ps = PilServisi()
         if ps.destekli, ps.acik, let ilk = ps.sinir, ilk < 100 {

@@ -67,9 +67,9 @@ struct BugunSekmesi: View {
                         .foregroundColor(.white.opacity(0.85))
                     }
                     .buttonStyle(.plain)
-                    .help(hava.izinli ? "Bilgisayarının konumu" : "Konum izni yok, son bilinen yer gösteriliyor. Açmak için tıkla.")
+                    .help(hava.izinli ? L("Bilgisayarının konumu", "Your Mac's location") : L("Konum izni yok, son bilinen yer gösteriliyor. Açmak için tıkla.", "No location access, showing the last known place. Click to turn on."))
                 }
-                Text("\(HavaDurumu.ad(h.kod)), hissedilen \(h.hissedilen)°").font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
+                Text(L("\(HavaDurumu.ad(h.kod)), hissedilen \(h.hissedilen)°", "\(HavaDurumu.ad(h.kod)), feels like \(h.hissedilen)°")).font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
                 Spacer(minLength: 0)
                 HStack(spacing: 0) {
                     ForEach(h.saatler) { s in
@@ -82,40 +82,46 @@ struct BugunSekmesi: View {
                     }
                 }
             }
-            .help("Veri: Open-Meteo.com")
+            .help(L("Veri: Open-Meteo.com", "Data: Open-Meteo.com"))
         } else {
-            Text("Hava durumu alınıyor").font(.system(size: 12)).foregroundColor(soluk)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(hava.hata ? L("Hava durumu alınamadı", "Could not load the weather") : L("Hava durumu alınıyor", "Loading the weather")).font(.system(size: 12)).foregroundColor(soluk)
+                if hava.hata { Hap(ad: L("Yeniden dene", "Try again")) { hava.yenidenDene() } }
+            }
         }
     }
 
     @ViewBuilder private var toplanti: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Günün planı").font(.system(size: 11)).foregroundColor(soluk)
+            Text(L("Sıradaki 24 saat", "Next 24 hours")).font(.system(size: 11)).foregroundColor(soluk)
+            if let t = takvim.tumGun.first {
+                Text(L("Tüm gün: \(t)", "All day: \(t)")).font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
+            }
             if !takvim.liste.isEmpty {
                 ForEach(Array(takvim.liste.enumerated()), id: \.offset) { i, t in
                     HStack(spacing: 7) {
-                        Text(SaatTarih.saat(t.basla))
+                        Text((Calendar.current.isDateInToday(t.basla) || t.basla < Date() ? "" : L("Yarın ", "Tomorrow ")) + SaatTarih.saat(t.basla))
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
                         Text(t.baslik).font(.system(size: 12)).lineLimit(1)
                     }
                     .foregroundColor(i == 0 ? .white : .white.opacity(0.75))
                 }
                 Spacer(minLength: 0)
-                if let u = takvim.siradaki?.baglanti { Hap(ad: "Katıl", dolu: true) { NSWorkspace.shared.open(u) } }
+                if let u = takvim.siradaki?.baglanti { Hap(ad: L("Katıl", "Join"), dolu: true) { NSWorkspace.shared.open(u) } }
             } else if takvim.izinli {
-                Text("24 saat içinde etkinlik yok").font(.system(size: 13))
+                Text(L("24 saat içinde etkinlik yok", "No events in the next 24 hours")).font(.system(size: 13))
                 Spacer(minLength: 0)
             } else {
-                Text("Takvimini görmem için izin gerekiyor").font(.system(size: 13)).lineLimit(2)
+                Text(L("Takvim izni gerekiyor", "Calendar access needed")).font(.system(size: 13)).lineLimit(2)
                 Spacer(minLength: 0)
-                Hap(ad: takvim.reddedildi ? "Ayarları aç" : "İzin ver", dolu: true) { takvim.izinIste() }
+                Hap(ad: takvim.reddedildi ? L("Ayarları aç", "Open Settings") : L("İzin ver", "Allow"), dolu: true) { takvim.izinIste() }
             }
         }
     }
 
     @ViewBuilder private var zamanlayici: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Zamanlayıcı").font(.system(size: 11)).foregroundColor(soluk)
+            Text(L("Zamanlayıcı", "Timer")).font(.system(size: 11)).foregroundColor(soluk)
             if sayac.kurulu {
                 TimelineView(.periodic(from: .now, by: 1)) { t in
                     Text(sureYaz(sayac.kalan(t.date)))
@@ -123,11 +129,11 @@ struct BugunSekmesi: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
-                    Hap(ad: sayac.calisiyor ? "Duraklat" : "Sürdür", dolu: true) { sayac.duraklatVeyaSurdur() }
-                    Hap(ad: "İptal") { sayac.iptal() }
+                    Hap(ad: sayac.calisiyor ? L("Duraklat", "Pause") : L("Sürdür", "Resume"), dolu: true) { sayac.duraklatVeyaSurdur() }
+                    Hap(ad: L("İptal", "Cancel")) { sayac.iptal() }
                 }
             } else {
-                Text("Kaç dakika?").font(.system(size: 15, weight: .semibold))
+                Text(L("Kaç dakika?", "How many minutes?")).font(.system(size: 15, weight: .semibold))
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     ForEach([5, 15, 25, 45], id: \.self) { dk in
@@ -145,11 +151,17 @@ struct PanoListesi: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Son kopyalananlar").font(.system(size: 11)).foregroundColor(soluk)
+                Text(L("Son kopyalananlar", "Recently copied")).font(.system(size: 11)).foregroundColor(soluk)
                 Spacer()
                 if !pano.ogeler.isEmpty {
-                    Button("Temizle") { pano.ogeler.removeAll() }
-                        .buttonStyle(.plain).font(.system(size: 11)).foregroundColor(soluk)
+                    Button { pano.temizle() } label: {
+                        Text(pano.temizleOnay ? L("Emin misin?", "Are you sure?") : L("Temizle", "Clear")).font(.system(size: 11))
+                            .foregroundColor(pano.temizleOnay ? .white : soluk)
+                            .padding(.horizontal, 8).frame(height: 24)
+                            .background(Capsule().fill(pano.temizleOnay ? Color.red : Color.clear))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
             ScrollView {
@@ -183,7 +195,7 @@ struct PanoListesi: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Yeniden kopyala")
+        .help(L("Yeniden kopyala", "Copy again"))
     }
 }
 
@@ -194,7 +206,7 @@ struct NotSekmesi: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            TextField("Not yaz, Enter'a bas", text: $notlar.taslak)
+            TextField(L("Not yaz, Enter'a bas", "Type a note, press Return"), text: $notlar.taslak)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($odak)
@@ -209,6 +221,16 @@ struct NotSekmesi: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.12)))
             ScrollView {
                 VStack(spacing: 0) {
+                    if notlar.silinen != nil {
+                        HStack {
+                            Text(L("Not silindi", "Note deleted")).font(.system(size: 12)).foregroundColor(soluk)
+                            Spacer()
+                            Hap(ad: L("Geri al", "Undo")) { notlar.geriAl() }
+                        }
+                        .padding(.leading, 12).padding(.bottom, 4)
+                    } else if notlar.liste.isEmpty {
+                        Text(L("Yazdığın notlar burada durur", "Your notes appear here")).font(.system(size: 12)).foregroundColor(soluk).padding(.top, 14)
+                    }
                     ForEach(Array(notlar.liste.enumerated()), id: \.offset) { i, n in
                         HStack {
                             Text(n).font(.system(size: 13)).lineLimit(1)
@@ -217,7 +239,7 @@ struct NotSekmesi: View {
                                 Image(systemName: "xmark").font(.system(size: 10)).foregroundColor(soluk)
                                     .frame(width: 24, height: 24).contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain).accessibilityLabel("Notu sil")
+                            .buttonStyle(.plain).accessibilityLabel(L("Notu sil", "Delete note"))
                         }
                         .padding(.leading, 12)
                     }
@@ -242,8 +264,8 @@ struct AynaSekmesi: View {
             } else {
                 Kart {
                     VStack(spacing: 10) {
-                        Text("Ayna için kamera izni gerekiyor").font(.system(size: 13))
-                        Hap(ad: izin == .notDetermined ? "İzin ver" : "Ayarları aç", dolu: true, eylem: iste)
+                        Text(L("Ayna için kamera izni gerekiyor", "The mirror needs camera access")).font(.system(size: 13))
+                        Hap(ad: izin == .notDetermined ? L("İzin ver", "Allow") : L("Ayarları aç", "Open Settings"), dolu: true, eylem: iste)
                     }
                     .frame(maxWidth: .infinity)
                 }

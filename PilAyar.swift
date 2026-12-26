@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// macOS'in kendi pil servisi (Sistem Ayarları > Pil ile aynı ayar). Açık bir arayüz değil, bulunamazsa özellik gizlenir.
-/// Çağrılar yanıt bekler, ana iş parçacığında kullanılmaz.
+/// macOS's own battery service (same setting as System Settings > Battery). Undocumented: the feature hides if it is missing.
+/// Calls wait for a reply, so never use it on the main thread.
 final class PilServisi {
     private typealias Hata = AutoreleasingUnsafeMutablePointer<NSError?>
     private let istemci: NSObject?
@@ -40,7 +40,7 @@ final class PilServisi {
         return e == nil && v > 0 ? Int(v) : nil
     }
 
-    /// 1: açık. Diğer değerlerde sınır kapalı ya da geçici olarak askıda.
+    /// 1: on. Any other value means the limit is off or paused.
     var acik: Bool {
         guard let (i, s, f) = bul("isMCLCurrentlyEnabled:", (@convention(c) (NSObject, Selector, Hata) -> UInt).self) else { return false }
         var e: NSError?
@@ -53,7 +53,7 @@ final class PilServisi {
         return f(i, s, &e) && e == nil
     }
 
-    /// Sınırı yazar ve geri okuyup gerçekten değiştiğini doğrular.
+    /// Writes the limit, then reads it back to confirm that it changed.
     func sinirYaz(_ n: Int) -> Bool {
         guard secenekler.contains(n), let (i, s, f) = bul("setMCLLimit:error:", (@convention(c) (NSObject, Selector, UInt8, Hata) -> Bool).self) else { return false }
         if !acik { _ = calistir("enableMCL:") }
@@ -98,8 +98,9 @@ final class PilAyar: ObservableObject {
         guard let k = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
               let l = k["SPPowerDataType"] as? [[String: Any]],
               let s = l.compactMap({ $0["sppower_battery_health_info"] as? [String: Any] }).first else { return "" }
-        let kap = (s["sppower_battery_health_maximum_capacity"] as? String).map { "Sağlık %" + $0.filter(\.isNumber) }
-        let don = (s["sppower_battery_cycle_count"] as? Int).map { "\($0) döngü" }
+        let kap = (s["sppower_battery_health_maximum_capacity"] as? String)
+            .map { $0.filter(\.isNumber) }.map { L("Sağlık %\($0)", "Health \($0)%") }
+        let don = (s["sppower_battery_cycle_count"] as? Int).map { L("\($0) döngü", "\($0) cycles") }
         return [kap, don].compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -114,7 +115,7 @@ final class PilAyar: ObservableObject {
                 guard let self else { return }
                 self.bekliyor = false
                 (self.destekli, self.secenekler, self.sinir, self.sinirAcik) = (d, l, n, a)
-                self.hata = oldu ? "" : "macOS bu değişikliği kabul etmedi"
+                self.hata = oldu ? "" : L("macOS bu değişikliği kabul etmedi", "macOS did not accept this")
             }
         }
     }
@@ -123,10 +124,12 @@ final class PilAyar: ObservableObject {
     func birKezDoldur() { islem { $0.birKezDoldur() } }
     func sinirAc() { islem { $0.sinirAc() } }
 
-    /// macOS bunu yönetici onayına bağlıyor, şifre ya da Touch ID'yi macOS kendi penceresinde sorar.
+    /// macOS requires administrator approval. It asks for the password or Touch ID in its own window.
     func dusukGucDegistir() {
         let n = dusukGuc ? 0 : 1
-        Betik.calistir("do shell script \"/usr/bin/pmset -a lowpowermode \(n)\" with prompt \"Çentik, Düşük Güç Modu'nu \(n == 1 ? "açmak" : "kapatmak") istiyor.\" with administrator privileges") { [weak self] _ in
+        let istem = n == 1 ? L("Çentik, Düşük Güç Modu'nu açmak istiyor.", "Centik wants to turn on Low Power Mode.")
+                           : L("Çentik, Düşük Güç Modu'nu kapatmak istiyor.", "Centik wants to turn off Low Power Mode.")
+        Betik.calistir("do shell script \"/usr/bin/pmset -a lowpowermode \(n)\" with prompt \"\(istem)\" with administrator privileges") { [weak self] _ in
             self?.dusukGuc = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
     }
@@ -148,9 +151,9 @@ struct PilSekmesi: View {
         HStack(spacing: 10) {
             Kart {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(d.sarjda ? "Güç adaptörü" : "Pil").font(.system(size: 11)).foregroundColor(soluk)
+                    Text(d.sarjda ? L("Güç adaptörü", "Power adapter") : L("Pil", "Battery")).font(.system(size: 11)).foregroundColor(soluk)
                     HStack(spacing: 6) {
-                        Text("%\(d.pil)").font(.system(size: 32, weight: .semibold).monospacedDigit())
+                        Text(Y(d.pil)).font(.system(size: 32, weight: .semibold).monospacedDigit())
                         if d.doluyor { Image(systemName: "bolt.fill").font(.system(size: 16)).foregroundColor(.green) }
                     }
                     Text(hal).font(.system(size: 12)).lineLimit(2)
@@ -162,7 +165,7 @@ struct PilSekmesi: View {
             Kart {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("Şarj sınırı").font(.system(size: 11)).foregroundColor(soluk)
+                        Text(L("Şarj sınırı", "Charge limit")).font(.system(size: 11)).foregroundColor(soluk)
                         Spacer()
                         Text(p.hata).font(.system(size: 11)).foregroundColor(.orange)
                     }
@@ -171,7 +174,7 @@ struct PilSekmesi: View {
                             ForEach(p.secenekler, id: \.self) { n in
                                 Button { p.sinirSec(n) } label: {
                                     let secili = p.sinirAcik ? p.sinir == n : n == 100
-                                    Text("%\(n)").font(.system(size: 12, weight: .semibold))
+                                    Text(Y(n)).font(.system(size: 12, weight: .semibold))
                                         .frame(maxWidth: .infinity, minHeight: 28)
                                         .foregroundColor(secili ? .black : .white)
                                         .background(Capsule().fill(Color.white.opacity(secili ? 1 : 0.14)))
@@ -182,21 +185,21 @@ struct PilSekmesi: View {
                         }
                         Spacer(minLength: 0)
                         if p.sinirAcik, let s = p.sinir, s < 100 {
-                            Hap(ad: "Bu seferlik %100 doldur") { p.birKezDoldur() }
+                            Hap(ad: L("Bu seferlik %100 doldur", "Charge to 100% this time")) { p.birKezDoldur() }
                         } else if !p.sinirAcik, let s = p.sinir, s < 100 {
-                            Hap(ad: "%\(s) sınırına dön", dolu: true) { p.sinirAc() }
+                            Hap(ad: L("%\(s) sınırına dön", "Back to the \(s)% limit"), dolu: true) { p.sinirAc() }
                         }
                     } else {
-                        Text(p.bekliyor ? "Okunuyor" : "Bu Mac'te şarj sınırı okunamadı").font(.system(size: 13))
+                        Text(p.bekliyor ? L("Okunuyor", "Reading") : L("Bu Mac'te şarj sınırı okunamadı", "Charge limit is not available on this Mac")).font(.system(size: 13))
                         Spacer(minLength: 0)
                     }
                 }
                 .opacity(p.bekliyor && p.destekli ? 0.6 : 1)
             }
             VStack(spacing: 7) {
-                satir("leaf.fill", "Düşük güç", p.dusukGuc ? "Açık" : "Kapalı", p.dusukGuc) { p.dusukGucDegistir() }
-                satir("bolt.fill", "Kim yiyor", nil, false, eylem: enerjiListesi)
-                satir("gearshape.fill", "Pil ayarları", nil, false) { p.ayarlariAc() }
+                satir("leaf.fill", L("Düşük güç", "Low Power"), p.dusukGuc ? L("Açık", "On") : L("Kapalı", "Off"), p.dusukGuc) { p.dusukGucDegistir() }
+                satir("bolt.fill", L("Enerji kullanan", "Energy use"), nil, false, eylem: enerjiListesi)
+                satir("gearshape.fill", L("Sistem Ayarları", "System Settings"), nil, false) { p.ayarlariAc() }
             }
             .frame(width: 178)
         }
@@ -204,12 +207,12 @@ struct PilSekmesi: View {
     }
 
     private var hal: String {
-        let sure = d.pilKalan.map { $0 >= 60 ? "\($0 / 60) sa \($0 % 60) dk" : "\($0) dk" }
-        if !d.sarjda { return sure.map { "\($0) kaldı" } ?? "Kalan süre hesaplanıyor" }
-        if d.doluyor { return sure.map { "Dolmasına \($0)" } ?? "Şarj oluyor" }
-        if d.pil >= 100 { return "Tam dolu" }
-        if p.sinirAcik, let s = p.sinir, s < 100, d.pil >= s - 1 { return "%\(s) sınırında bekliyor" }
-        return "Şarj olmuyor"
+        let sure = d.pilKalan.map { $0 >= 60 ? L("\($0 / 60) sa \($0 % 60) dk", "\($0 / 60) h \($0 % 60) min") : L("\($0) dk", "\($0) min") }
+        if !d.sarjda { return sure.map { L("\($0) kaldı", "\($0) left") } ?? L("Kalan süre hesaplanıyor", "Estimating time left") }
+        if d.doluyor { return sure.map { L("Dolmasına \($0)", "Full in \($0)") } ?? L("Şarj oluyor", "Charging") }
+        if d.pil >= 100 { return L("Tam dolu", "Fully charged") }
+        if p.sinirAcik, let s = p.sinir, s < 100, d.pil >= s - 1 { return L("%\(s) sınırında bekliyor", "Holding at the \(s)% limit") }
+        return L("Şarj olmuyor", "Not charging")
     }
 
     private func satir(_ ikon: String, _ ad: String, _ sag: String?, _ acik: Bool, eylem: @escaping () -> Void) -> some View {

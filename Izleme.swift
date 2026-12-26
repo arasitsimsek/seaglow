@@ -3,7 +3,7 @@ import SwiftUI
 import IOKit
 import CoreLocation
 
-/// Komutu çalıştırır, çıktısını döndürür. Ana iş parçacığında çağrılmaz.
+/// Runs a command and returns its output. Never call on the main thread.
 func komutCiktisi(_ yol: String, _ arg: [String]) -> Data? {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: yol)
@@ -20,7 +20,7 @@ func komutCiktisi(_ yol: String, _ arg: [String]) -> Data? {
     return v
 }
 
-// MARK: - Süreçler
+// MARK: - Processes
 
 struct Surec {
     var pid: Int32
@@ -32,7 +32,7 @@ struct Surec {
 }
 
 struct Uygulama_: Identifiable, Equatable {
-    var id: String            // paket yolu veya "pid:yol"
+    var id: String            // bundle path or "pid:path"
     var ad: String
     var pidler: [Int32]
     var yol: String
@@ -40,17 +40,28 @@ struct Uygulama_: Identifiable, Equatable {
     var cpu: Double
     var gecen: Double
     var paket: Bool
-    var gpu = 0.0             // yüzde
+    var gpu = 0.0             // percent
     var watt = 0.0
-    var okuma = 0.0           // bayt/sn
+    var okuma = 0.0           // bytes/s
     var yazma = 0.0
     var indirme = 0.0
     var yukleme = 0.0
-    var kapatilir = true      // macOS'in kendi süreçleri kapatılamaz
+    var kapatilir = true      // macOS's own processes cannot be quit
 }
 
 enum Olcut: String, CaseIterable {
     case cpu = "İşlemci", gpu = "GPU", bellek = "Bellek", enerji = "Enerji", disk = "Disk", ag = "Ağ"
+
+    var ad: String {
+        switch self {
+        case .cpu: return L("İşlemci", "CPU")
+        case .gpu: return "GPU"
+        case .bellek: return L("Bellek", "Memory")
+        case .enerji: return L("Enerji", "Energy")
+        case .disk: return "Disk"
+        case .ag: return L("Ağ", "Network")
+        }
+    }
 
     func deger(_ u: Uygulama_) -> Double {
         switch self {
@@ -63,7 +74,7 @@ enum Olcut: String, CaseIterable {
         }
     }
 
-    /// Bundan azı listede gösterilmez.
+    /// Anything below this is left out of the list.
     var esik: Double {
         switch self {
         case .cpu, .gpu: return 0.1
@@ -76,7 +87,7 @@ enum Olcut: String, CaseIterable {
     func yazi(_ u: Uygulama_) -> String {
         let v = deger(u)
         switch self {
-        case .cpu, .gpu: return "%" + (v < 10 ? Sistem.ondalik(v) : "\(Int(v.rounded()))")
+        case .cpu, .gpu: return Y(v < 10 ? Sistem.ondalik(v) : "\(Int(v.rounded()))")
         case .bellek: return v >= 1_073_741_824 ? Sistem.ondalik(v / 1_073_741_824) + " GB" : "\(Int(v / 1_048_576)) MB"
         case .enerji: return v >= 0.1 ? Sistem.ondalik(v) + " W" : "\(Int((v * 1000).rounded())) mW"
         case .disk, .ag: return Sistem.hiz(v)
@@ -85,10 +96,10 @@ enum Olcut: String, CaseIterable {
 
     func alt(_ u: Uygulama_) -> String {
         switch self {
-        case .disk: return "Okuma \(Sistem.hiz(u.okuma)), yazma \(Sistem.hiz(u.yazma))"
-        case .ag: return "İndirme \(Sistem.hiz(u.indirme)), yükleme \(Sistem.hiz(u.yukleme))"
-        case .bellek, .cpu: return u.pidler.count > 1 ? "\(sureKisa(u.gecen)), \(u.pidler.count) süreç" : sureKisa(u.gecen)
-        case .gpu, .enerji: return "İşlemci %\(Int(u.cpu.rounded()))"
+        case .disk: return L("Okuma \(Sistem.hiz(u.okuma)), yazma \(Sistem.hiz(u.yazma))", "Read \(Sistem.hiz(u.okuma)), write \(Sistem.hiz(u.yazma))")
+        case .ag: return L("İndirme \(Sistem.hiz(u.indirme)), yükleme \(Sistem.hiz(u.yukleme))", "Down \(Sistem.hiz(u.indirme)), up \(Sistem.hiz(u.yukleme))")
+        case .bellek, .cpu: return u.pidler.count > 1 ? L("\(sureKisa(u.gecen)), \(u.pidler.count) süreç", "\(sureKisa(u.gecen)), \(u.pidler.count) processes") : sureKisa(u.gecen)
+        case .gpu, .enerji: return L("İşlemci %\(Int(u.cpu.rounded()))", "CPU \(Int(u.cpu.rounded()))%")
         }
     }
 
@@ -97,17 +108,17 @@ enum Olcut: String, CaseIterable {
     }
 }
 
-/// Bir sürecin toplam sayaçları. Hız, iki ölçümün farkından bulunur.
+/// Running totals of a process. Rates come from the difference between two samples.
 struct SurecSayaci {
     var cpuSn = 0.0
-    var enerji = 0.0       // joule
+    var enerji = 0.0       // joules
     var okunan = 0.0
     var yazilan = 0.0
-    var gpu = 0.0          // saniye
+    var gpu = 0.0          // seconds
 }
 
 enum SurecOkuyucu {
-    /// "2-03:04:05", "12:40", "0:01.23" biçimlerini saniyeye çevirir.
+    /// Converts "2-03:04:05", "12:40" and "0:01.23" to seconds.
     static func saniye(_ s: Substring) -> Double {
         let gun = s.split(separator: "-")
         let saat = (gun.last ?? "").split(separator: ":").compactMap { Double($0) }.reduce(0) { $0 * 60 + $1 }
@@ -132,7 +143,7 @@ enum SurecOkuyucu {
         return proc_pidpath(pid, &b, UInt32(b.count)) > 0 ? String(cString: b) : ""
     }
 
-    /// Bellek ve sayaçlar. Başka kullanıcının (macOS'in) süreçlerinde okunamaz, sıfır kalır.
+    /// Memory and counters. Not readable for other users' (macOS) processes, which stay at zero.
     static func kullanim(_ pid: Int32) -> (bellek: Double, sayac: SurecSayaci) {
         var r = rusage_info_v6()
         let s = withUnsafeMutablePointer(to: &r) {
@@ -143,7 +154,7 @@ enum SurecOkuyucu {
                                                          yazilan: Double(r.ri_diskio_byteswritten)))
     }
 
-    /// Süreç başına toplam GPU süresi (saniye).
+    /// Total GPU time per process, in seconds.
     static func gpu() -> [Int32: Double] {
         var it: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) == KERN_SUCCESS else { return [:] }
@@ -170,7 +181,7 @@ enum SurecOkuyucu {
         return Int32(s.dropFirst(4).prefix { $0.isNumber })
     }
 
-    /// nettop'un son bir saniyelik bölümü: süreç başına inen ve çıkan bayt.
+    /// The last one-second section of nettop: bytes in and out per process.
     static func ag(_ cikti: String) -> [Int32: (Double, Double)] {
         let satirlar = cikti.split(separator: "\n")
         guard let bas = satirlar.lastIndex(where: { $0.contains("bytes_in") }) else { return [:] }
@@ -184,7 +195,7 @@ enum SurecOkuyucu {
         return l
     }
 
-    /// Uygulamalar klasörlerindeki .app paketinin yolu, yoksa nil.
+    /// Path of the .app bundle inside an Applications folder, otherwise nil.
     static func paket(_ yol: String) -> String? {
         let kokler = ["/Applications/", "/System/Applications/", NSHomeDirectory() + "/Applications/"]
         guard kokler.contains(where: { yol.hasPrefix($0) }), let r = yol.range(of: ".app/") else { return nil }
@@ -196,7 +207,7 @@ enum SurecOkuyucu {
             || ["/usr/libexec/", "/usr/sbin/", "/sbin/", "/Library/Apple/", "/bin/", "/usr/bin/"].contains { yol.hasPrefix($0) }
     }
 
-    /// Python gibi yorumlayıcılarda çalışan betiğin adı. Komutun geri kalanı gösterilmez.
+    /// Name of the script run by an interpreter such as Python. The rest of the command is never shown.
     static func ad(komut: String, yol: String) -> String {
         let taban = (yol as NSString).lastPathComponent
         let yorumlayici = ["python", "node", "ruby", "perl"].contains { taban.lowercased().hasPrefix($0) }
@@ -209,7 +220,7 @@ enum SurecOkuyucu {
         return taban
     }
 
-    /// Süreçleri uygulamalara toplar. `onceki` varsa hızlar iki ölçümün farkından hesaplanır.
+    /// Groups processes into apps. With `onceki` (previous sample), rates come from the difference.
     static func grupla(_ liste: [Surec], onceki: [Int32: SurecSayaci], gecen sn: Double, agAktif: Bool) -> ([Uygulama_], [Int32: SurecSayaci]) {
         var g: [String: Uygulama_] = [:]
         var yeni: [Int32: SurecSayaci] = [:]
@@ -250,12 +261,12 @@ enum SurecOkuyucu {
 
 func sureKisa(_ sn: Double) -> String {
     let t = Int(sn)
-    if t >= 86400 { return "\(t / 86400) gün" }
-    if t >= 3600 { return "\(t / 3600) sa \(t / 60 % 60) dk" }
-    return t >= 60 ? "\(t / 60) dk" : "\(t) sn"
+    if t >= 86400 { return L("\(t / 86400) gün", "\(t / 86400) d") }
+    if t >= 3600 { return L("\(t / 3600) sa \(t / 60 % 60) dk", "\(t / 3600) h \(t / 60 % 60) min") }
+    return t >= 60 ? L("\(t / 60) dk", "\(t / 60) min") : L("\(t) sn", "\(t) s")
 }
 
-/// Uzun süren, işlemciyi gerçekten kullanan işleri izler ve bitince haber verir.
+/// Watches long jobs that really use the CPU and reports when they finish.
 struct UzunIsler {
     struct Is: Equatable { var ad: String; var gecen: Double }
     static let enAzSure = 180.0
@@ -266,7 +277,7 @@ struct UzunIsler {
         gecen >= enAzSure && cpuSn / gecen >= enAzCpu
     }
 
-    /// Yeni listeyi işler, bu arada bitmiş işleri döndürür.
+    /// Takes the new list and returns the jobs that ended in the meantime.
     mutating func guncelle(_ yasayan: Set<Int32>, uygun: [Int32: Is]) -> [Is] {
         let biten = izlenen.filter { !yasayan.contains($0.key) }.map(\.value)
         izlenen = izlenen.filter { yasayan.contains($0.key) }
@@ -279,18 +290,18 @@ struct UzunIsler {
 final class Surecler: ObservableObject {
     @Published var liste: [Uygulama_] = []
     @Published var olcut = Olcut.cpu { didSet { if olcut != oldValue { hazir = false; onay = nil } } }
-    @Published var hazir = false          // seçili ölçüt için ilk sonuç geldi mi
-    @Published var onay: String?          // kapatması onaylanacak uygulama
+    @Published var hazir = false          // has the first result for the selected metric arrived
+    @Published var onay: String?          // app waiting for quit confirmation
     var bitti: ((UzunIsler.Is) -> Void)?
     private var uzun = UzunIsler()
-    var dondur = false                    // örnek görüntülerde gerçek uygulamalar okunmaz
+    var dondur = false                    // sample screenshots never read the real apps
     private var mesgul = false
     private var sayaclar: [Int32: SurecSayaci] = [:]
     private var sonAn = Date.distantPast
 
     var sirali: [Uygulama_] { olcut.sirala(liste) }
 
-    /// Uzun işler için 10 saniyede bir, liste açıksa daha sık çağrılır.
+    /// Called every 10 seconds for long jobs, more often while the list is open.
     func olc(liste istenen: Bool) {
         guard !mesgul, !dondur else { return }
         mesgul = true
@@ -315,7 +326,7 @@ final class Surecler: ObservableObject {
                     self.sonAn = an
                     if o == self.olcut {
                         self.liste = g.0
-                        // Bellek ve ağ tek ölçümle belli olur, diğerleri iki ölçümün farkını ister.
+                        // Memory and network need one sample, the others need the difference of two.
                         if o == .bellek || o == .ag || !eski.isEmpty { self.hazir = true }
                     }
                 }
@@ -335,7 +346,7 @@ final class Surecler: ObservableObject {
         }
         onay = nil
         if u.paket {
-            // Normal çıkış: kaydedilmemiş iş varsa uygulama sorar.
+            // Normal quit: the app asks if there is unsaved work.
             NSWorkspace.shared.runningApplications
                 .filter { $0.bundleURL?.path == u.id }
                 .forEach { $0.terminate() }
@@ -345,9 +356,9 @@ final class Surecler: ObservableObject {
     }
 }
 
-// MARK: - İndirmeler
+// MARK: - Downloads
 
-/// Tarayıcıların macOS'e bildirdiği indirme ilerlemesi. Dosyaların içine bakılmaz.
+/// Download progress that browsers report to macOS. File contents are never read.
 @MainActor
 final class Indirmeler: ObservableObject {
     struct Oge: Equatable { var ad: String; var oran: Double }
@@ -356,7 +367,7 @@ final class Indirmeler: ObservableObject {
     private var abone: Any?
     private var isler: [ObjectIdentifier: Progress] = [:]
 
-    /// Başka süreçten gelen ilerlemede fileURL boş kalabiliyor, adres ek bilgide duruyor.
+    /// fileURL can be empty for progress from another process, the address is in the user info.
     static func adres(_ p: Progress) -> URL? {
         if let u = p.fileURL { return u }
         let v = p.userInfo[.fileURLKey]
@@ -364,7 +375,7 @@ final class Indirmeler: ObservableObject {
     }
 
     static func temizAd(_ u: URL?) -> String {
-        guard let u else { return "İndirme" }
+        guard let u else { return L("İndirme", "Download") }
         let ekler = ["crdownload", "download", "part", "opdownload"]
         return ekler.contains(u.pathExtension) ? u.deletingPathExtension().lastPathComponent : u.lastPathComponent
     }
@@ -391,7 +402,7 @@ final class Indirmeler: ObservableObject {
     }
 }
 
-// MARK: - Cihaz pilleri
+// MARK: - Device batteries
 
 struct Cihaz: Identifiable, Equatable {
     var id: String { ad }
@@ -399,7 +410,7 @@ struct Cihaz: Identifiable, Equatable {
     var yuzde: Int?
     var ikon: String
     struct Parca: Equatable { var ad: String; var yuzde: Int? }
-    var parcalar: [Parca] = []       // sol, sağ ve kutu ayrı biliniyorsa
+    var parcalar: [Parca] = []       // when left, right and case are known separately
     var adres = ""
     var kulaklik = false
     var apple = false
@@ -436,7 +447,7 @@ final class Cihazlar: ObservableObject {
         }.sorted { ($0.yuzde ?? 101, $0.ad) < ($1.yuzde ?? 101, $1.ad) }
     }
 
-    /// Diğer kaynakların bilmediği klavye, fare gibi cihazlar için. Yalnızca düğmeye basınca izin ister.
+    /// For keyboards, mice and others that no other source knows. Asks for access only when the button is pressed.
     func bleBaslat() {
         if bleIzni == .denied, let u = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Bluetooth") {
             NSWorkspace.shared.open(u)
@@ -453,7 +464,7 @@ final class Cihazlar: ObservableObject {
         birlestir(bitince)
     }
 
-    /// Galaxy Buds'ın kendi kanalından sol, sağ ve kutu pilini ekler. Bluetooth izni yoksa hiç denemez.
+    /// Adds left, right and case levels from the Galaxy Buds channel. Never tried without Bluetooth access.
     private func samsungIsle(_ l: [Cihaz]) -> [Cihaz] {
         let bagli = Set(l.map(\.adres))
         for (a, b) in samsung where !bagli.contains(a) { b.kapat(); samsung[a] = nil }
@@ -496,7 +507,7 @@ final class Cihazlar: ObservableObject {
     }
 }
 
-// MARK: - Hava
+// MARK: - Weather
 
 struct HavaDurumu: Equatable {
     struct Saat: Equatable, Identifiable { var id: String; var derece: Int; var ikon: String }
@@ -522,16 +533,16 @@ struct HavaDurumu: Equatable {
 
     static func ad(_ k: Int) -> String {
         switch k {
-        case 0: return "Açık"
-        case 1, 2: return "Parçalı bulutlu"
-        case 3: return "Bulutlu"
-        case 45, 48: return "Sisli"
-        case 51...57: return "Çiseleme"
-        case 61...67: return "Yağmurlu"
-        case 80...82: return "Sağanak"
-        case 71...77, 85, 86: return "Karlı"
-        case 95...99: return "Fırtına"
-        default: return "Bilinmiyor"
+        case 0: return L("Açık", "Clear")
+        case 1, 2: return L("Parçalı bulutlu", "Partly cloudy")
+        case 3: return L("Bulutlu", "Cloudy")
+        case 45, 48: return L("Sisli", "Foggy")
+        case 51...57: return L("Çiseleme", "Drizzle")
+        case 61...67: return L("Yağmurlu", "Rain")
+        case 80...82: return L("Sağanak", "Showers")
+        case 71...77, 85, 86: return L("Karlı", "Snow")
+        case 95...99: return L("Fırtına", "Thunderstorm")
+        default: return L("Bilinmiyor", "Unknown")
         }
     }
 
@@ -550,14 +561,14 @@ struct HavaDurumu: Equatable {
     }
 }
 
-/// Bilgisayarın yaklaşık konumu ve şehri. Koordinat yaklaşık 1 km'ye yuvarlanır.
+/// Approximate place and city of the computer. Coordinates are rounded to about 1 km.
 struct Yer: Codable, Equatable {
     var ad: String
     var enlem: Double
     var boylam: Double
-    static let varsayilan = Yer(ad: "İstanbul", enlem: 41.01, boylam: 28.98)
+    static var varsayilan: Yer { Yer(ad: L("İstanbul", "Istanbul"), enlem: 41.01, boylam: 28.98) }
 
-    /// Türkiye'de il adı, diğer ülkelerde şehir adı.
+    /// Province name in Türkiye, city name elsewhere.
     static func sehir(ulke: String?, il: String?, yerlesim: String?) -> String? {
         ulke == "TR" ? (il ?? yerlesim) : (yerlesim ?? il)
     }
@@ -572,6 +583,7 @@ struct Yer: Codable, Equatable {
 @MainActor
 final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerDelegate {
     @Published var durum: HavaDurumu?
+    @Published private(set) var hata = false
     @Published private(set) var yer: Yer
     @Published private(set) var izin = CLAuthorizationStatus.notDetermined
     private let konum = CLLocationManager()
@@ -588,7 +600,7 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
 
     var izinli: Bool { izin == .authorizedAlways || izin == .authorized }
 
-    /// Bugün sekmesi açılınca çağrılır. Konum izni ilk seferinde burada sorulur.
+    /// Called when the Today tab opens. Location access is first requested here.
     func yenile(izinSor: Bool = false) {
         if izin == .notDetermined, izinSor, !soruldu {
             soruldu = true
@@ -607,14 +619,20 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
         }
     }
 
+    func yenidenDene() {
+        son = .distantPast
+        yenile()
+    }
+
     private func cek() {
         let y = yer
+        hata = false
         Task { @MainActor in
             do {
                 let (v, _) = try await URLSession.shared.data(from: y.havaAdresi)
-                guard y == self.yer else { return }        // bu arada konum değişti
-                if let d = HavaDurumu.coz(v) { self.durum = d } else { Gunluk.yaz("hava: yanıt okunamadı") }
-            } catch { Gunluk.yaz("hava: bağlantı hatası \((error as NSError).code)") }
+                guard y == self.yer else { return }        // the place changed in the meantime
+                if let d = HavaDurumu.coz(v) { self.durum = d } else { self.hata = true; Gunluk.yaz("hava: yanıt okunamadı") }
+            } catch { self.hata = true; Gunluk.yaz("hava: bağlantı hatası \((error as NSError).code)") }
         }
     }
 
@@ -625,12 +643,12 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
         guard let k = l.last else { return }
-        CLGeocoder().reverseGeocodeLocation(k, preferredLocale: Locale(identifier: "tr_TR")) { [weak self] p, _ in
+        CLGeocoder().reverseGeocodeLocation(k, preferredLocale: Dil.yerel) { [weak self] p, _ in
             Task { @MainActor in
                 guard let self else { return }
                 let a = p?.first
                 let ad = Yer.sehir(ulke: a?.isoCountryCode, il: a?.administrativeArea, yerlesim: a?.locality)
-                let yeni = Yer(ad: ad ?? "Konumun", enlem: Yer.yuvarla(k.coordinate.latitude), boylam: Yer.yuvarla(k.coordinate.longitude))
+                let yeni = Yer(ad: ad ?? L("Konumun", "Your location"), enlem: Yer.yuvarla(k.coordinate.latitude), boylam: Yer.yuvarla(k.coordinate.longitude))
                 guard yeni != self.yer else { return }
                 self.yer = yeni
                 UserDefaults.standard.set(try? JSONEncoder().encode(yeni), forKey: "yer")
@@ -646,7 +664,7 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
     func ornekYer() { yer = .varsayilan }
 }
 
-// MARK: - Claude oturumları
+// MARK: - Claude sessions
 
 struct ClaudeOturumu: Identifiable, Equatable {
     enum Hal: Equatable { case calisiyor, bekliyor, bitti }
@@ -656,7 +674,7 @@ struct ClaudeOturumu: Identifiable, Equatable {
     var sonHareket: Date
 }
 
-/// ~/.claude/projects altındaki yerel kayıtları yalnızca okur. Mesaj metni gösterilmez, saklanmaz, gönderilmez.
+/// Only reads the local records under ~/.claude/projects. Message text is never shown, stored or sent.
 @MainActor
 final class ClaudeIzleyici: ObservableObject {
     @Published var oturumlar: [ClaudeOturumu] = []
@@ -670,11 +688,11 @@ final class ClaudeIzleyici: ObservableObject {
         v.split(separator: 10).compactMap { (try? JSONSerialization.jsonObject(with: Data($0))) as? [String: Any] }
     }
 
-    /// Son kayıtlara göre durum. Araç çağrısı yanıtsız kaldıysa onay bekliyor ya da uzun bir komut çalışıyordur.
+    /// State from the latest records. An unanswered tool call means it is waiting for approval or running a long command.
     nonisolated static func coz(_ v: Data, dosya: String, son: Date, an: Date) -> ClaudeOturumu? {
         let l = nesneler(v).filter { ["user", "assistant"].contains($0["type"] as? String ?? "") && ($0["isSidechain"] as? Bool) != true }
         guard let x = l.last else { return nil }
-        let proje = l.reversed().compactMap { $0["cwd"] as? String }.first.map { ($0 as NSString).lastPathComponent } ?? "Oturum"
+        let proje = l.reversed().compactMap { $0["cwd"] as? String }.first.map { ($0 as NSString).lastPathComponent } ?? L("Oturum", "Session")
         let icerik = (x["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
         let arac = x["type"] as? String == "assistant" && icerik.contains { $0["type"] as? String == "tool_use" }
         let yas = an.timeIntervalSince(son)
@@ -684,7 +702,7 @@ final class ClaudeIzleyici: ObservableObject {
         return ClaudeOturumu(id: dosya, proje: proje, hal: yas > 6 * 3600 ? .bitti : hal, sonHareket: son)
     }
 
-    /// Verilen andan sonraki girdi ve çıktı token toplamı. Aynı mesaj bir kez sayılır, önbellek okumaları sayılmaz.
+    /// Input and output tokens since the given time. Each message counts once, cache reads are left out.
     nonisolated static func tokenler(_ v: Data, sonra: String, gorulen: inout Set<String>) -> Int {
         var t = 0
         for x in nesneler(v) where (x["timestamp"] as? String ?? "") >= sonra {
@@ -745,6 +763,6 @@ final class ClaudeIzleyici: ObservableObject {
     }
 
     nonisolated static func kisa(_ n: Int) -> String {
-        n >= 1_000_000 ? Sistem.ondalik(Double(n) / 1e6) + " M" : n >= 1000 ? "\(n / 1000) B" : "\(n)"
+        n >= 1_000_000 ? Sistem.ondalik(Double(n) / 1e6) + L(" milyon", " million") : n >= 1000 ? L("\(n / 1000) bin", "\(n / 1000) thousand") : "\(n)"
     }
 }

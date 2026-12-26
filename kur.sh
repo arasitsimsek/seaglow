@@ -1,23 +1,35 @@
 #!/bin/bash
-# Derler, test eder, Centik.app oluşturur ve açar. Tüm çıktı kurulum.log dosyasına da yazılır.
+# Builds, tests, creates and opens Centik.app. All output also goes to kurulum.log.
 set -eo pipefail
 cd "$(dirname "$0")"
 exec > >(tee kurulum.log) 2>&1
 sw_vers -productVersion
 
-# Xcode gerekmiyor, komut satırı araçları varsa onları kullan.
+# Xcode is not needed: use the Command Line Tools when they are installed.
 [ -d /Library/Developer/CommandLineTools ] && export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 
 if ! xcode-select -p >/dev/null 2>&1; then
-  echo "Apple geliştirici araçları eksik. Açılan pencereden kur, sonra bu betiği tekrar çalıştır."
+  echo "Apple's Command Line Tools are missing. Install them from the window that opens, then run this script again."
   xcode-select --install
   exit 1
 fi
 
 APP="Centik.app"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/en.lproj" "$APP/Contents/Resources/tr.lproj" testler
 
-cat > "$APP/Contents/Info.plist" <<'EOF'
+KEYS=(NSAppleEventsUsageDescription NSCalendarsFullAccessUsageDescription NSBluetoothAlwaysUsageDescription NSLocationWhenInUseUsageDescription NSLocationUsageDescription NSCameraUsageDescription)
+EN=("To control Spotify and Apple Music and to switch dark mode." "To show your next meeting in the notch." "To read the battery level of headphones, keyboards and mice." "To show the weather for the city you are in." "To show the weather for the city you are in." "To show you in the Mirror tool.")
+TR=("Spotify ve Apple Music'i kontrol etmek, karanlık modu değiştirmek için." "Sıradaki toplantını çentikte göstermek için." "Kulaklık, klavye ve fare gibi cihazların pilini okumak için." "Hava durumunu bulunduğun şehre göre göstermek için." "Hava durumunu bulunduğun şehre göre göstermek için." "Ayna aracında kendini görmen için.")
+: > "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+: > "$APP/Contents/Resources/tr.lproj/InfoPlist.strings"
+USAGE=""
+for i in "${!KEYS[@]}"; do
+  echo "\"${KEYS[$i]}\" = \"${EN[$i]}\";" >> "$APP/Contents/Resources/en.lproj/InfoPlist.strings"
+  echo "\"${KEYS[$i]}\" = \"${TR[$i]}\";" >> "$APP/Contents/Resources/tr.lproj/InfoPlist.strings"
+  USAGE+="  <key>${KEYS[$i]}</key><string>${EN[$i]}</string>"$'\n'
+done
+
+cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -26,28 +38,24 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
   <key>CFBundleIdentifier</key><string>local.centik.app</string>
   <key>CFBundleName</key><string>Centik</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.9</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>tr</string></array>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
-  <key>NSAppleEventsUsageDescription</key><string>Spotify ve Apple Music'i kontrol etmek için.</string>
-  <key>NSCalendarsFullAccessUsageDescription</key><string>Sıradaki toplantını çentikte göstermek için.</string>
-  <key>NSBluetoothAlwaysUsageDescription</key><string>Klavye ve fare gibi cihazların pilini okumak için.</string>
-  <key>NSLocationWhenInUseUsageDescription</key><string>Hava durumunu bulunduğun şehre göre göstermek için.</string>
-  <key>NSLocationUsageDescription</key><string>Hava durumunu bulunduğun şehre göre göstermek için.</string>
-  <key>NSCameraUsageDescription</key><string>Ayna sekmesinde kendini görmen için.</string>
-</dict>
+$USAGE</dict>
 </plist>
 EOF
+plutil -lint "$APP/Contents/Info.plist" "$APP"/Contents/Resources/*.lproj/InfoPlist.strings
 
-echo "Derleniyor..."
-swiftc Uygulama.swift Servisler.swift Sekmeler.swift Test.swift CanliTest.swift Sistem.swift Izleme.swift Araclar.swift Pil.swift Samsung.swift VeriSayaci.swift PilAyar.swift -parse-as-library -swift-version 5 -O \
+echo "Building..."
+swiftc *.swift -parse-as-library -swift-version 5 -O \
   -target arm64-apple-macos14.0 -o "$APP/Contents/MacOS/Centik"
 codesign --force --sign - "$APP"
 
-mkdir -p testler
-echo "Test ediliyor..."
-"$APP/Contents/MacOS/Centik" --test "$PWD/testler" || echo "Bazı testler kaldı, ayrıntı yukarıda."
+echo "Testing..."
+"$APP/Contents/MacOS/Centik" --test "$PWD/testler" || echo "Some tests failed, see above."
 
 pkill -x Centik 2>/dev/null || true
 open "$APP"
-echo "Hazır. Fareyi çentiğin üstüne götür."
+echo "Ready. Move the pointer to the notch."

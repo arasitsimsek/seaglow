@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// Centik --test <klasör>: mantık testleri + her ekranın PNG görüntüsü.
+/// Centik --test <folder>: logic tests and a PNG of every screen in both languages.
 @MainActor
 enum Test {
     static func calistir(_ klasor: String) -> Int32 {
         var hata = 0
+        Dil.turkce = true       // the expected strings are Turkish
         func bak(_ ad: String, _ dogru: Bool, _ ek: String = "") {
             print((dogru ? "GECTI " : "KALDI ") + ad + (ek.isEmpty ? "" : " (\(ek))"))
             if !dogru { hata += 1 }
@@ -121,12 +122,23 @@ enum Test {
         let n = Notlar(kalici: false)
         n.ekle("  bir  "); n.ekle("   "); n.ekle("iki"); n.sil(0)
         bak("Notlar", n.liste == ["bir"])
+        n.geriAl()
+        bak("Not geri alınır", n.liste == ["iki", "bir"] && n.silinen == nil)
+        p.temizle()
+        bak("Pano temizleme sorar", p.temizleOnay && !p.ogeler.isEmpty)
 
-        let d = Durum(kaliciNot: false)
-        d.ornekDoldur()
-        for (ad, kur) in ekranlar {
-            kur(d)
-            bak("Görüntü " + ad, cek(d, klasor + "/" + ad + ".png"))
+        Dil.turkce = false
+        bak("İngilizce yazım", Y(80) == "80%" && SaatTarih.tarih(gun) == "Mon, Dec 21" && Sistem.hiz(2_340_000) == "2.3 MB/s"
+            && VeriSayaci.boyut(1_240_000_000) == "1.24 GB" && Olcut.ag.ad == "Network", SaatTarih.saat(gun))
+        for (dil, yer) in [(true, klasor), (false, klasor + "/en")] {
+            Dil.turkce = dil
+            try? FileManager.default.createDirectory(atPath: yer, withIntermediateDirectories: true)
+            let d = Durum(kaliciNot: false)
+            d.ornekDoldur()
+            for (ad, kur) in ekranlar {
+                kur(d)
+                bak("Görüntü " + (dil ? "" : "en ") + ad, cek(d, yer + "/" + ad + ".png"))
+            }
         }
         print(hata == 0 ? "SONUC: hepsi geçti" : "SONUC: \(hata) hata")
         return hata == 0 ? 0 : 1
@@ -142,7 +154,7 @@ enum Test {
             let gb = 1_073_741_824.0
             d.surecler.liste = [
                 Uygulama_(id: "a", ad: "kimodo_gen", pidler: [], yol: "/bin/ls", bellek: 14.6 * gb, cpu: 98, gecen: 760, paket: false),
-                Uygulama_(id: "/System/Applications/Calendar.app", ad: "Takvim", pidler: [], yol: "", bellek: 0.4 * gb, cpu: 1, gecen: 9000, paket: true)]
+                Uygulama_(id: "/System/Applications/Calendar.app", ad: L("Takvim", "Calendar"), pidler: [], yol: "", bellek: 0.4 * gb, cpu: 1, gecen: 9000, paket: true)]
             d.surecler.olcut = .bellek
             d.surecler.hazir = true
             d.surecler.onay = "a"
@@ -164,7 +176,7 @@ enum Test {
         ("15-kapali-indirme", { $0.indirmeler.suan = .init(ad: "sunum-dosyasi.zip", oran: 0.64) }),
         ("7-kapali-sayac", { $0.sayac.baslat(dakika: 25) }),
         ("8-kapali-ses", { $0.gosterge = Gosterge(ikon: "speaker.wave.2.fill", oran: 0.6) }),
-        ("9-kapali-kulaklik", { $0.gosterge = Gosterge(ikon: "airpods", metin: "AirPods", ek: "%74") })
+        ("9-kapali-kulaklik", { $0.gosterge = Gosterge(ikon: "airpods", metin: "AirPods", ek: Y(74)) })
     ]
 
     private static func cek(_ d: Durum, _ yol: String) -> Bool {

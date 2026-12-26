@@ -2,18 +2,18 @@ import AppKit
 import SwiftUI
 import IOKit
 
-/// Bilgisayarın anlık durumu. Yalnızca Sistem sekmesi açıkken ölçer, kapalıyken yük bindirmez.
+/// Current state of the computer. Measures only while the System tab is open.
 @MainActor
 final class Sistem: ObservableObject {
     enum Gorunum { case ozet, uygulamalar, cihazlar, veri }
     @Published var gorunum = Gorunum.ozet
     @Published var cpu: Double?                 // 0-100
     @Published var cpuGecmis: [Double] = []
-    @Published var enCok = ""                   // en çok işlemci kullanan uygulama
-    @Published var ram: Double = 0              // bayt
-    @Published var ramBaski = 1                 // 1 normal, 2 yüksek, 4 kritik
+    @Published var enCok = ""                   // the app using the most CPU
+    @Published var ram: Double = 0              // bytes
+    @Published var ramBaski = 1                 // 1 normal, 2 high, 4 critical
     @Published var gpu: Double?
-    @Published var gpuBellek: Double?           // bayt
+    @Published var gpuBellek: Double?           // bytes
     @Published var gpuGecmis: [Double] = []
     @Published var sicaklik: Double?
     @Published var pilSicaklik: Double?
@@ -22,7 +22,7 @@ final class Sistem: ObservableObject {
     @Published var prizde = false
     @Published var diskBos: Double = 0
     @Published var diskToplam: Double = 1
-    @Published var okuma: Double?               // bayt/sn
+    @Published var okuma: Double?               // bytes/s
     @Published var yazma: Double?
     @Published var indirme: Double?
     @Published var yukleme: Double?
@@ -41,7 +41,7 @@ final class Sistem: ObservableObject {
     func olc() {
         let an = Date()
         var gecen = oncekiAn.map { an.timeIntervalSince($0) } ?? 0
-        if gecen > 5 {       // sekme uzun süre kapalıydı, eski farkları kullanma
+        if gecen > 5 {       // the tab was closed for a while, drop the old differences
             oncekiCpu = nil; oncekiDisk = nil; oncekiAg = [:]
             cpuGecmis = []; agGecmis = []; gpuGecmis = []
             gecen = 0; sayi = 0
@@ -75,7 +75,7 @@ final class Sistem: ObservableObject {
             }
         }
         guard r == KERN_SUCCESS else { return }
-        let t = b.cpu_ticks     // kullanıcı, sistem, boşta, düşük öncelik
+        let t = b.cpu_ticks     // user, system, idle, nice
         let mesgul = Double(t.0) + Double(t.1) + Double(t.3)
         let toplam = mesgul + Double(t.2)
         if let o = oncekiCpu, toplam > o.toplam {
@@ -86,7 +86,7 @@ final class Sistem: ObservableObject {
         oncekiCpu = (mesgul, toplam)
     }
 
-    /// Etkinlik Monitörü'ndeki "Kullanılan Bellek" ile aynı hesap.
+    /// Same calculation as "Memory Used" in Activity Monitor.
     private func ramOlc() {
         var b = vm_statistics64()
         var n = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.size / MemoryLayout<integer_t>.size)
@@ -125,7 +125,7 @@ final class Sistem: ObservableObject {
         diskToplam = Double(max(v.volumeTotalCapacity ?? 1, 1))
     }
 
-    /// Wi-Fi, Ethernet ve USB paylaşımı kartlarının (en*) gelen ve giden bayt sayaçları.
+    /// Byte counters of the Wi-Fi, Ethernet and USB tethering interfaces (en*).
     nonisolated static func agSayaclari() -> [String: (UInt32, UInt32)] {
         var ilk: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ilk) == 0 else { return [:] }
@@ -150,7 +150,7 @@ final class Sistem: ObservableObject {
             var g = 0.0, c = 0.0
             for (ad, v) in simdi {
                 guard let e = oncekiAg[ad] else { continue }
-                g += Double(v.0 &- e.0)     // sayaç 4 GB'ta başa döner
+                g += Double(v.0 &- e.0)     // the counter wraps at 4 GB
                 c += Double(v.1 &- e.1)
             }
             indirme = g / gecen
@@ -167,8 +167,6 @@ final class Sistem: ObservableObject {
         let amper = Double((b["InstantAmperage"] as? NSNumber)?.int64Value ?? 0)
         let giris = ((b["PowerTelemetryData"] as? [String: Any])?["SystemPowerIn"] as? NSNumber)?.doubleValue ?? 0
         watt = prizde ? (giris > 0 ? giris / 1000 : nil) : abs(volt * amper) / 1_000_000
-        let dk = (b["TimeRemaining"] as? NSNumber)?.intValue ?? 0
-        kalanDakika = dk > 0 && dk < 6000 ? dk : nil
     }
 
     private func enCokOlc() {
@@ -194,7 +192,7 @@ final class Sistem: ObservableObject {
             guard p.count == 2, let v = Double(p[0]) else { continue }
             let ad = p[1].trimmingCharacters(in: .whitespaces)
             if ad == "ps" { continue }
-            return "\(ad) %\(Int(v.rounded()))"
+            return "\(ad) " + Y(Int(v.rounded()))
         }
         return ""
     }
@@ -213,16 +211,16 @@ final class Sistem: ObservableObject {
         return sonuc
     }
 
-    // MARK: Yazım
+    // MARK: Formatting
 
     nonisolated static func hiz(_ b: Double?) -> String {
         guard let b else { return "…" }
-        if b < 1000 { return "0 KB/sn" }
-        if b < 1_000_000 { return "\(Int((b / 1000).rounded())) KB/sn" }
-        return String(format: b < 10_000_000 ? "%.1f MB/sn" : "%.0f MB/sn", locale: Locale(identifier: "tr_TR"), b / 1_000_000)
+        if b < 1000 { return L("0 KB/sn", "0 KB/s") }
+        if b < 1_000_000 { return L("\(Int((b / 1000).rounded())) KB/sn", "\(Int((b / 1000).rounded())) KB/s") }
+        return String(format: b < 10_000_000 ? "%.1f" : "%.0f", locale: Dil.yerel, b / 1_000_000) + L(" MB/sn", " MB/s")
     }
 
-    /// İki hız tek birimle, dar kutuya sığacak biçimde: "O 379, Y 334 MB/sn".
+    /// Two rates with one unit to fit a narrow box: "R 379, W 334 MB/s".
     nonisolated static func diskHizi(_ o: Double?, _ y: Double?) -> String {
         guard let o, let y else { return "…" }
         let mb = max(o, y) >= 1_000_000
@@ -230,15 +228,15 @@ final class Sistem: ObservableObject {
             let x = v / (mb ? 1_000_000 : 1000)
             return mb && x < 10 ? ondalik(x) : "\(Int(x.rounded()))"
         }
-        return "O \(yaz(o)), Y \(yaz(y)) \(mb ? "MB" : "KB")/sn"
+        return L("O \(yaz(o)), Y \(yaz(y)) \(mb ? "MB" : "KB")/sn", "R \(yaz(o)), W \(yaz(y)) \(mb ? "MB" : "KB")/s")
     }
 
     nonisolated static func ondalik(_ v: Double) -> String {
-        String(format: "%.1f", locale: Locale(identifier: "tr_TR"), v)
+        String(format: "%.1f", locale: Dil.yerel, v)
     }
 }
 
-/// Apple Silicon ısı algılayıcıları. Apple açık bir arayüz sunmuyor, bulunamazsa sıcaklık boş kalır.
+/// Apple Silicon temperature sensors. No public API: temperature stays empty if they are missing.
 @MainActor
 final class IsiOlcer {
     private typealias P = UnsafeMutableRawPointer
@@ -297,7 +295,7 @@ final class IsiOlcer {
     }
 }
 
-// MARK: - Görünüm
+// MARK: - Views
 
 struct Cizgi: Shape {
     var degerler: [Double]
@@ -326,36 +324,36 @@ struct SistemSekmesi: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                kutu(.cpu, "cpu", "İşlemci", s.cpu.map { "%\(Int($0.rounded()))" } ?? "…",
+                kutu(.cpu, "cpu", L("İşlemci", "CPU"), s.cpu.map { Y(Int($0.rounded())) } ?? "…",
                      s.enCok.isEmpty ? " " : s.enCok, renk: uyari((s.cpu ?? 0) > 85)) {
                     Cizgi(degerler: s.cpuGecmis, tavan: 100).stroke(Color.cyan, style: cizgi)
                 }
-                kutu(.gpu, "square.stack.3d.up.fill", "GPU", s.gpu.map { "%\(Int($0.rounded()))" } ?? "yok",
-                     s.gpuBellek.map { Sistem.ondalik($0 / Self.gb) + " GB bellek" } ?? " ", renk: uyari((s.gpu ?? 0) > 90)) {
+                kutu(.gpu, "square.stack.3d.up.fill", "GPU", s.gpu.map { Y(Int($0.rounded())) } ?? L("yok", "none"),
+                     s.gpuBellek.map { Sistem.ondalik($0 / Self.gb) + L(" GB bellek", " GB memory") } ?? " ", renk: uyari((s.gpu ?? 0) > 90)) {
                     Cizgi(degerler: s.gpuGecmis, tavan: 100).stroke(Color.pink, style: cizgi)
                 }
-                kutu(.bellek, "memorychip", "Bellek", "%\(Int((s.ram / Sistem.ramToplam * 100).rounded()))",
+                kutu(.bellek, "memorychip", L("Bellek", "Memory"), Y(Int((s.ram / Sistem.ramToplam * 100).rounded())),
                      "\(Sistem.ondalik(s.ram / Self.gb)) / \(Int((Sistem.ramToplam / Self.gb).rounded())) GB",
                      renk: s.ramBaski >= 4 ? .red : uyari(s.ramBaski >= 2)) {
                     cubuk(s.ram / Sistem.ramToplam, .purple)
                 }
-                kutu(.enerji, "thermometer.medium", "Sıcaklık", s.sicaklik.map { "\(Int($0.rounded()))°" } ?? "yok",
-                     s.pilSicaklik.map { "Pil \(Int($0.rounded()))°" } ?? " ",
+                kutu(.enerji, "thermometer.medium", L("Sıcaklık", "Temperature"), s.sicaklik.map { "\(Int($0.rounded()))°" } ?? L("yok", "none"),
+                     s.pilSicaklik.map { L("Pil \(Int($0.rounded()))°", "Battery \(Int($0.rounded()))°") } ?? " ",
                      renk: uyari((s.sicaklik ?? 0) > 95)) {
                     cubuk(((s.sicaklik ?? 20) - 20) / 90, .orange)
                 }
             }
             HStack(spacing: 8) {
-                kutu(.enerji, "bolt.fill", "Enerji", s.watt.map { Sistem.ondalik($0) + " W" } ?? (s.prizde ? "Prizde" : "…"),
+                kutu(.enerji, "bolt.fill", L("Enerji", "Energy"), s.watt.map { Sistem.ondalik($0) + " W" } ?? (s.prizde ? L("Prizde", "Plugged in") : "…"),
                      enerjiAlt, renk: .white) {
                     cubuk((s.watt ?? 0) / 35, .yellow)
                 }
-                kutu(.disk, "internaldrive", "Disk", "\(Int(s.diskBos / 1e9)) GB boş",
+                kutu(.disk, "internaldrive", "Disk", L("\(Int(s.diskBos / 1e9)) GB boş", "\(Int(s.diskBos / 1e9)) GB free"),
                      Sistem.diskHizi(s.okuma, s.yazma),
                      renk: uyari(s.diskBos / s.diskToplam < 0.1)) {
                     cubuk(1 - s.diskBos / s.diskToplam, .gray)
                 }
-                    kutu(.ag, "network", veri.kayit.calisiyor ? "Ağ, sayaç \(VeriSayaci.boyut(veri.kayit.toplam))" : "Ağ",
+                    kutu(.ag, "network", veri.kayit.calisiyor ? L("Ağ, sayaç \(VeriSayaci.boyut(veri.kayit.toplam))", "Network, \(VeriSayaci.boyut(veri.kayit.toplam))") : L("Ağ", "Network"),
                          "↓ " + Sistem.hiz(s.indirme), "↑ " + Sistem.hiz(s.yukleme), renk: .white) {
                         Cizgi(degerler: s.agGecmis, tavan: max(s.agGecmis.max() ?? 0, 100_000)).stroke(Color.green, style: cizgi)
                     }
@@ -368,9 +366,9 @@ struct SistemSekmesi: View {
     private func uyari(_ var_: Bool) -> Color { var_ ? .orange : .white }
 
     private var enerjiAlt: String {
-        guard let d = s.kalanDakika else { return s.prizde ? "Prizde" : "Pilde" }
-        let sure = d >= 60 ? "\(d / 60) sa \(d % 60) dk" : "\(d) dk"
-        return s.prizde ? "Dolmasına \(sure)" : "\(sure) kaldı"
+        guard let d = s.kalanDakika else { return s.prizde ? L("Prizde", "Plugged in") : L("Pilde", "On battery") }
+        let sure = d >= 60 ? L("\(d / 60) sa \(d % 60) dk", "\(d / 60) h \(d % 60) min") : L("\(d) dk", "\(d) min")
+        return s.prizde ? L("Dolmasına \(sure)", "Full in \(sure)") : L("\(sure) kaldı", "\(sure) left")
     }
 
     private func cubuk(_ oran: Double, _ renk: Color) -> some View {
@@ -395,7 +393,7 @@ struct SistemSekmesi: View {
                 }
                 .foregroundColor(.white.opacity(0.6))
                 Text(deger).font(.system(size: 16, weight: .semibold).monospacedDigit()).foregroundColor(renk)
-                Text(alt).font(.system(size: 10).monospacedDigit()).foregroundColor(.white.opacity(0.6))
+                Text(alt).font(.system(size: 10).monospacedDigit()).truncationMode(.middle).foregroundColor(.white.opacity(0.6))
             }
             .lineLimit(1)
             .fixedSize(horizontal: false, vertical: true)
@@ -408,6 +406,6 @@ struct SistemSekmesi: View {
         .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("Hangi uygulama ne kadar kullanıyor")
+        .help(L("Hangi uygulama ne kadar kullanıyor", "See which apps are using it"))
     }
 }
