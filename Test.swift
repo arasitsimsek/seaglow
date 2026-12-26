@@ -127,6 +127,27 @@ enum Test {
         p.temizle()
         bak("Pano temizleme sorar", p.temizleOnay && !p.ogeler.isEmpty)
 
+        func tus(_ k: UInt16, _ h: String, _ m: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 0, windowNumber: 0, context: nil,
+                             characters: h, charactersIgnoringModifiers: h, isARepeat: false, keyCode: k)!
+        }
+        bak("Kısayol yazımı", Kisayol(tus(49, " ", [.control, .option]))?.yazi == "⌃⌥Boşluk" && Kisayol.varsayilan.yazi == "⌃⌥N")
+        bak("Tek değiştiricili kısayol reddi", Kisayol(tus(8, "c", .command)) == nil && Kisayol(tus(8, "c", [.option, .shift])) == nil)
+        bak("İzin hatası tanınır", Otomasyon.reddedildiMi("execution error: Not authorized to send Apple events to Spotify. (-1743)")
+            && !Otomasyon.reddedildiMi("error (-1728)") && Otomasyon.hedef("tell application \"Spotify\" to playpause") == "Spotify")
+        let ay = Ayarlar(kalici: false)
+        ay.kisayolAta = { $0 == nil }
+        ay.kisayolDegistir(Kisayol(kod: 1, degistirici: 0, tus: "S"))
+        bak("Kullanımdaki kısayol alınmaz", ay.kisayol == .varsayilan && !ay.kisayolUyarisi.isEmpty)
+        ay.kisayolDegistir(nil)
+        bak("Kısayol kaldırılır", ay.kisayol == nil && ay.kisayolUyarisi.isEmpty)
+        let dr = Durum(kaliciNot: false)
+        let bir = URL(fileURLWithPath: "/a"), iki = URL(fileURLWithPath: "/b")
+        dr.rafaEkle(bir); dr.rafaEkle(iki); dr.raftanCikar(bir)
+        bak("Raftan tek dosya çıkar", dr.raf == [iki])
+        dr.ayarlar.claudeSekmesi = false
+        bak("Claude sekmesi gizlenir", dr.sekmeler.count == 6 && !dr.sekmeler.contains(.claude))
+
         Dil.turkce = false
         bak("İngilizce yazım", Y(80) == "80%" && SaatTarih.tarih(gun) == "Mon, Dec 21" && Sistem.hiz(2_340_000) == "2.3 MB/s"
             && VeriSayaci.boyut(1_240_000_000) == "1.24 GB" && Olcut.ag.ad == "Network", SaatTarih.saat(gun))
@@ -149,7 +170,10 @@ enum Test {
         ("2-bugun", { $0.sekme = .bugun }),
         ("3-raf", { $0.sekme = .raf }),
         ("5-not", { $0.sekme = .not }),
-        ("11-araclar", { $0.sekme = .araclar }),
+        ("20-uzun-not", { $0.notlar.okunan = L("Toplantıda konuşulacaklar: bahar koleksiyonunun teslim tarihleri, yeni tedarikçinin fiyat teklifi ve numune onayları. Ardından depo kapasitesini ve şubat ayı planını gözden geçir.", "To discuss in the meeting: delivery dates for the spring range, the quote from the new supplier and sample approvals. Then go over warehouse capacity and the plan for February.") }),
+        ("21-ayarlar", { $0.notlar.okunan = nil; $0.sekme = .ayarlar }),
+        ("22-kisayol-kaydi", { $0.ayarlar.kaydediyor = true; $0.ayarlar.uzerindeAc = false }),
+        ("11-araclar", { $0.ayarlar.kaydediyor = false; $0.ayarlar.uzerindeAc = true; $0.sekme = .araclar }),
         ("12-uygulamalar", { d in
             let gb = 1_073_741_824.0
             d.surecler.liste = [
@@ -169,7 +193,10 @@ enum Test {
         }),
         ("16-veri", { $0.veri.ornek(); $0.sekme = .sistem; $0.sistem.gorunum = .veri }),
         ("14-claude", { $0.sekme = .claude }),
-        ("6-kapali-muzik", { $0.acik = false; $0.sekme = .muzik }),
+        ("23-izin-yok", { Otomasyon.ortak.isle("Spotify", red: true); $0.sekme = .muzik; $0.ornekOynatici() }),
+        ("24-kontrast", { Otomasyon.ortak.isle("Spotify", red: false); Stil.kontrastOrnek = true; $0.sekme = .araclar }),
+        ("25-kapali-isaretler", { Stil.kontrastOrnek = nil; $0.acik = false; $0.araclar.ornekIsaret(true) }),
+        ("6-kapali-muzik", { $0.araclar.ornekIsaret(false);  $0.acik = false; $0.sekme = .muzik }),
         ("10-kapali-saat", { $0.caliyor = false; $0.pil = 82; $0.sarjda = false }),
         ("18-kapali-sarjda", { $0.sarjda = true }),
         ("19-kapali-az", { $0.sarjda = false; $0.pil = 14 }),

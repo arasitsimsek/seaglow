@@ -145,10 +145,10 @@ struct PilSekmesi: View {
     @ObservedObject var d: Durum
     @ObservedObject var p: PilAyar
     var enerjiListesi: () -> Void
-    private let soluk = Color.white.opacity(0.6)
+    private var soluk: Color { Stil.soluk }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Stil.bosluk) {
             Kart {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(d.sarjda ? L("Güç adaptörü", "Power adapter") : L("Pil", "Battery")).font(.system(size: 11)).foregroundColor(soluk)
@@ -177,7 +177,7 @@ struct PilSekmesi: View {
                                     Text(Y(n)).font(.system(size: 12, weight: .semibold))
                                         .frame(maxWidth: .infinity, minHeight: 28)
                                         .foregroundColor(secili ? .black : .white)
-                                        .background(Capsule().fill(Color.white.opacity(secili ? 1 : 0.14)))
+                                        .background(Capsule().fill(secili ? Color.white : Stil.dugme))
                                         .contentShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
@@ -196,7 +196,7 @@ struct PilSekmesi: View {
                 }
                 .opacity(p.bekliyor && p.destekli ? 0.6 : 1)
             }
-            VStack(spacing: 7) {
+            VStack(spacing: Stil.bosluk) {
                 satir("leaf.fill", L("Düşük güç", "Low Power"), p.dusukGuc ? L("Açık", "On") : L("Kapalı", "Off"), p.dusukGuc) { p.dusukGucDegistir() }
                 satir("bolt.fill", L("Enerji kullanan", "Energy use"), nil, false, eylem: enerjiListesi)
                 satir("gearshape.fill", L("Sistem Ayarları", "System Settings"), nil, false) { p.ayarlariAc() }
@@ -227,7 +227,7 @@ struct PilSekmesi: View {
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundColor(acik ? .black : .white)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(acik ? Color.yellow : Color.white.opacity(0.08)))
+            .zemin(Stil.kose, acik ? Stil.etkin : Stil.yuzey)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

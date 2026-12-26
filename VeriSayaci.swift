@@ -115,12 +115,12 @@ struct VeriSayaciGorunumu: View {
         HStack(spacing: 18) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Circle().fill(v.kayit.calisiyor ? Color.green : Color.white.opacity(0.35)).frame(width: 7, height: 7)
-                    Text(durum).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                    Circle().fill(v.kayit.calisiyor ? Color.green : Stil.iz).frame(width: 7, height: 7)
+                    Text(durum).font(.system(size: 11)).foregroundColor(Stil.soluk)
                 }
                 Text(VeriSayaci.boyut(v.kayit.toplam)).font(.system(size: 36, weight: .semibold).monospacedDigit())
                 Text(v.kayit.calisiyor ? L("Şu an ↓ \(Sistem.hiz(s.indirme))  ↑ \(Sistem.hiz(s.yukleme))", "Now ↓ \(Sistem.hiz(s.indirme))  ↑ \(Sistem.hiz(s.yukleme))") : L("Bu Mac'in internet kullanımı", "This Mac's internet usage"))
-                    .font(.system(size: 11).monospacedDigit()).foregroundColor(.white.opacity(0.6))
+                    .font(.system(size: 11).monospacedDigit()).foregroundColor(Stil.soluk)
             }
             .lineLimit(1)
             Spacer(minLength: 0)
@@ -131,19 +131,19 @@ struct VeriSayaciGorunumu: View {
             .frame(width: 96, alignment: .leading)
             VStack(spacing: 8) {
                 dugme(v.kayit.calisiyor ? L("Duraklat", "Pause") : v.kayit.baslangic == nil ? L("Ölçmeye başla", "Start") : L("Sürdür", "Resume"),
-                      zemin: v.kayit.calisiyor ? Color.white.opacity(0.16) : .white, yazi: v.kayit.calisiyor ? .white : .black) {
+                      zemin: v.kayit.calisiyor ? Stil.dugme : .white, yazi: v.kayit.calisiyor ? .white : .black) {
                     v.baslatVeyaDuraklat()
                 }
                 if v.kayit.baslangic != nil {
                     dugme(v.sifirlaOnay ? L("Emin misin?", "Are you sure?") : L("Sıfırla", "Reset"),
-                          zemin: v.sifirlaOnay ? .red : Color.white.opacity(0.1), yazi: .white) { v.sifirla() }
+                          zemin: v.sifirlaOnay ? .red : Stil.dugme, yazi: .white) { v.sifirla() }
                 }
             }
             .frame(width: 124)
         }
         .padding(.horizontal, 18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .zemin()
     }
 
     private var durum: String {
@@ -154,7 +154,7 @@ struct VeriSayaciGorunumu: View {
 
     private func satir(_ ad: String, _ b: Double) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(ad).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+            Text(ad).font(.system(size: 11)).foregroundColor(Stil.soluk)
             Text(VeriSayaci.boyut(b)).font(.system(size: 15, weight: .semibold).monospacedDigit()).lineLimit(1)
         }
     }

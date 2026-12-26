@@ -80,6 +80,53 @@ enum CanliTest {
         d.notlar.taslak = eskiTaslak
         d.sekme = .muzik
 
+        func tus(_ k: UInt16, _ h: String, _ m: NSEvent.ModifierFlags = []) -> Bool {
+            u.tusIsle(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: m, timestamp: 0, windowNumber: p.windowNumber,
+                                       context: nil, characters: h, charactersIgnoringModifiers: h, isARepeat: false, keyCode: k)!)
+        }
+        bak("Kısayol kaydı", u.kisayolKayitli, d.ayarlar.kisayol?.yazi ?? "yok")
+        u.kisayolBasildi()
+        await bekle(1)
+        u.fareyiDegerlendir()
+        await bekle(0.6)
+        bak("Kısayolla açılır, fare dışarıdayken açık kalır", d.acik && p.isKeyWindow)
+        bak("⌘3 rafa gider", tus(20, "3", .command) && d.sekme == .raf)
+        bak("Sağ ok nota gider", tus(124, "") && d.sekme == .not)
+        await bekle(0.6)
+        bak("Klavyeyle gelince not alanı odaklanır", p.firstResponder is NSTextView)
+        bak("⌘, ayarları açar", tus(43, ",", .command) && d.sekme == .ayarlar)
+        await bekle(0.5)
+        d.ayarlar.kaydediyor = true
+        bak("Kayıtta geçersiz tuş uyarır", tus(8, "c", .command) && d.ayarlar.kaydediyor && !d.ayarlar.kisayolUyarisi.isEmpty)
+        bak("Kayıttan vazgeçilir", tus(53, "") && !d.ayarlar.kaydediyor && d.acik)
+        await bekle(0.3)
+        cek(p, klasor + "/canli-ayarlar.png")
+        bak("Esc kapatır", tus(53, "") && !d.acik)
+        await bekle(1)
+        bak("Klavye önceki uygulamaya döner", !p.isKeyWindow)
+        let uz = d.ayarlar.uzerindeAc
+        d.ayarlar.uzerindeAc = false
+        u.fareKonumu = { iceri }
+        u.fareyiDegerlendir()
+        await bekle(0.6)
+        let kapaliKaldi = !d.acik
+        d.acIste?()
+        await bekle(0.8)
+        bak("Üstüne gelince açma kapatılabilir, tıklama açar", kapaliKaldi && d.acik)
+        d.ayarlar.uzerindeAc = uz
+        u.fareKonumu = { disari }
+        u.fareyiDegerlendir()
+        await bekle(1)
+        d.ayarlar.girisOku()
+        let ilkGiris = d.ayarlar.giris
+        if ilkGiris == .enabled || ilkGiris == .notRegistered || ilkGiris == .notFound {
+            d.ayarlar.girisDegistir()
+            let ara = d.ayarlar.giris
+            if (ara == .enabled) != (ilkGiris == .enabled) { d.ayarlar.girisDegistir() }
+            bak("Mac açılınca başlat açılıp kapanır", (ara == .enabled) != (ilkGiris == .enabled) && (d.ayarlar.giris == .enabled) == (ilkGiris == .enabled),
+                "ilk \(ilkGiris.rawValue), ara \(ara.rawValue), son \(d.ayarlar.giris.rawValue)")
+        } else { print("ATLANDI Mac açılınca başlat (durum \(ilkGiris.rawValue))") }
+
         if Oynatici.spotify.acikMi {
             bak("Açık Spotify'dan bilgi gelir", !d.parca.isEmpty && d.sureSn > 0, d.kapak == nil ? "kapak yok" : "kapak geldi")
             u.fareKonumu = { iceri }

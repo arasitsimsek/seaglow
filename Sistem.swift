@@ -374,7 +374,7 @@ struct SistemSekmesi: View {
     private func cubuk(_ oran: Double, _ renk: Color) -> some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.16))
+                Capsule().fill(Stil.iz)
                 Capsule().fill(renk).frame(width: g.size.width * CGFloat(min(max(oran, 0), 1)))
             }
             .frame(height: 4)
@@ -391,9 +391,9 @@ struct SistemSekmesi: View {
                     Image(systemName: ikon).font(.system(size: 9))
                     Text(ad).font(.system(size: 10))
                 }
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(Stil.soluk)
                 Text(deger).font(.system(size: 16, weight: .semibold).monospacedDigit()).foregroundColor(renk)
-                Text(alt).font(.system(size: 10).monospacedDigit()).truncationMode(.middle).foregroundColor(.white.opacity(0.6))
+                Text(alt).font(.system(size: 10).monospacedDigit()).truncationMode(.middle).foregroundColor(Stil.soluk)
             }
             .lineLimit(1)
             .fixedSize(horizontal: false, vertical: true)
@@ -402,7 +402,7 @@ struct SistemSekmesi: View {
         }
         .padding(.horizontal, 11)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.07)))
+        .zemin()
         .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

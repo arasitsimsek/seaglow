@@ -210,6 +210,8 @@ final class Pano: ObservableObject {
 final class Notlar: ObservableObject {
     @Published var taslak = ""
     @Published var odakIste = 0
+    @Published var okunan: String?          // the note that is open in full
+    @Published var kopyalanan: String?
     @Published var liste: [String] {
         didSet { if kalici { UserDefaults.standard.set(liste, forKey: "notlar") } }
     }
@@ -227,6 +229,15 @@ final class Notlar: ObservableObject {
         guard let s = silinen else { return }
         silinen = nil
         liste.insert(s.not, at: min(s.yer, liste.count))
+    }
+
+    func kopyala(_ n: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(n, forType: .string)
+        kopyalanan = n
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            if self?.kopyalanan == n { self?.kopyalanan = nil }
+        }
     }
 
     func ekle(_ m: String) {

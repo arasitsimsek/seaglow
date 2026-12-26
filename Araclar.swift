@@ -20,6 +20,8 @@ final class Araclar: ObservableObject {
         renkler = kalici ? (UserDefaults.standard.stringArray(forKey: "renkler") ?? []) : []
     }
 
+    func ornekIsaret(_ v: Bool) { uyanik = v; mikrofonKapali = v }
+
     // MARK: Keep awake
 
     func uyanikDegistir() {
@@ -36,7 +38,11 @@ final class Araclar: ObservableObject {
     // MARK: Dark mode and lock
 
     func karanlikDegistir() {
-        Betik.calistir("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode") { _ in }
+        Betik.calistir("tell application \"System Events\" to tell appearance preferences to set dark mode to not dark mode") { [weak self] _ in
+            guard Otomasyon.ortak.reddedilen.contains("System Events") else { return }
+            self?.goster?(Gosterge(ikon: "moon.fill", metin: L("Karanlık mod", "Dark mode"), ek: L("İzin yok", "No access"), renk: .red), 4)
+            Otomasyon.ayarlariAc()
+        }
     }
 
     private typealias Kilit = @convention(c) () -> Int32
@@ -67,7 +73,7 @@ final class Araclar: ObservableObject {
     func mikrofonOku() {
         guard let m = mikrofon else { return }
         var a = sessizAdres, v = UInt32(0), boy = UInt32(4)
-        if AudioObjectGetPropertyData(m, &a, 0, nil, &boy, &v) == noErr { mikrofonKapali = v != 0 }
+        if AudioObjectGetPropertyData(m, &a, 0, nil, &boy, &v) == noErr, mikrofonKapali != (v != 0) { mikrofonKapali = v != 0 }
     }
 
     func mikrofonDegistir() {
@@ -85,9 +91,19 @@ final class Araclar: ObservableObject {
 
     func ekranAlintisi() {
         paneliKapat?()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { [weak self] in
             _ = komutCiktisi("/usr/sbin/screencapture", ["-ic"])
+            Task { @MainActor in self?.ekranIzniYoksaSoyle() }
         }
+    }
+
+    /// Without Screen Recording access macOS returns only the wallpaper, which looks like a broken tool.
+    @discardableResult
+    func ekranIzniYoksaSoyle() -> Bool {
+        guard !CGPreflightScreenCaptureAccess() else { return false }
+        goster?(Gosterge(ikon: "rectangle.dashed", metin: L("Ekran kaydı", "Screen access"), ek: L("İzin yok", "No access"), renk: .red), 4)
+        CGRequestScreenCaptureAccess()
+        return true
     }
 
     func metinAl() {
@@ -99,6 +115,7 @@ final class Araclar: ObservableObject {
             guard let g = NSImage(contentsOf: dosya)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
             let metin = Self.metin(g)
             Task { @MainActor in
+                if metin.isEmpty, self?.ekranIzniYoksaSoyle() == true { return }
                 if metin.isEmpty {
                     self?.goster?(Gosterge(ikon: "text.viewfinder", metin: L("Metin", "Text"), ek: L("Yok", "None"), renk: .orange), 2.5)
                 } else {
@@ -207,8 +224,7 @@ struct AraclarSekmesi: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .foregroundColor(acik ? .black : .white)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(acik ? Color(red: 0.95, green: 0.85, blue: 0.64) : Color.white.opacity(0.08)))
+            .zemin(Stil.kose, acik ? Stil.etkin : Stil.yuzey)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -217,7 +233,7 @@ struct AraclarSekmesi: View {
     private var renk: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text(L("Renk seçici", "Color picker")).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                Text(L("Renk seçici", "Color picker")).font(.system(size: 11)).foregroundColor(Stil.soluk)
                 Spacer()
                 Button { a.renkSec() } label: {
                     Image(systemName: "eyedropper").font(.system(size: 13)).frame(width: 24, height: 20).contentShape(Rectangle())
@@ -239,7 +255,7 @@ struct AraclarSekmesi: View {
                 }
                 let (r, g, b) = Araclar.rgb(ilk)
                 Text(ilk).font(.system(size: 15, weight: .semibold).monospacedDigit())
-                Text("\(r), \(g), \(b)").font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                Text("\(r), \(g), \(b)").font(.system(size: 11)).foregroundColor(Stil.soluk)
             } else {
                 Spacer(minLength: 0)
                 Hap(ad: L("Renk seç", "Pick color"), dolu: true) { a.renkSec() }
@@ -248,7 +264,7 @@ struct AraclarSekmesi: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.08)))
+        .zemin()
     }
 
     private func kestirme(_ k: [String]) -> some View {
@@ -265,7 +281,7 @@ struct AraclarSekmesi: View {
                         Button { a.kestirmeCalistir(ad) } label: {
                             Text(ad).font(.system(size: 12)).lineLimit(1).padding(.horizontal, 10)
                                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.1)))
+                                .zemin(Stil.icKose)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -309,8 +325,8 @@ struct SistemKapsayici: View {
         Button { s.gorunum = g } label: {
             Image(systemName: ikon).font(.system(size: 12, weight: .semibold))
                 .frame(width: 30, height: 30)
-                .foregroundColor(.white.opacity(s.gorunum == g ? 1 : 0.5))
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(s.gorunum == g ? 0.18 : 0.05)))
+                .foregroundColor(s.gorunum == g ? .white : Stil.soluk)
+                .zemin(Stil.icKose, s.gorunum == g ? Stil.dugme : Stil.yuzey)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(ad).accessibilityLabel(ad)
@@ -329,7 +345,7 @@ struct SistemKapsayici: View {
                     }
                 }
                 Spacer()
-                Text(aciklama).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
+                Text(aciklama).font(.system(size: 10)).foregroundColor(Stil.soluk)
             }
             ScrollView {
                 VStack(spacing: 0) {
@@ -338,7 +354,7 @@ struct SistemKapsayici: View {
                 }
                 .padding(.horizontal, 12)
             }
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+            .zemin()
         }
     }
 
@@ -357,7 +373,7 @@ struct SistemKapsayici: View {
             simge(u).resizable().frame(width: 24, height: 24)
             VStack(alignment: .leading, spacing: 0) {
                 Text(u.ad).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(o.alt(u)).font(.system(size: 10).monospacedDigit()).foregroundColor(.white.opacity(0.6)).lineLimit(1)
+                Text(o.alt(u)).font(.system(size: 10).monospacedDigit()).foregroundColor(Stil.soluk).lineLimit(1)
             }
             .frame(width: 214, alignment: .leading)
             cubuk(oran, uyar: o == .bellek && oran > 0.5)
@@ -369,12 +385,12 @@ struct SistemKapsayici: View {
                     Text(surecler.onay == u.id ? L("Emin misin?", "Are you sure?") : L("Kapat", "Quit"))
                         .font(.system(size: 11, weight: .medium))
                         .frame(width: 82, height: 24)
-                        .background(Capsule().fill(surecler.onay == u.id ? Color.red : Color.white.opacity(0.14)))
+                        .background(Capsule().fill(surecler.onay == u.id ? Color.red : Stil.dugme))
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain).accessibilityLabel(L("\(u.ad) uygulamasını kapat", "Quit \(u.ad)"))
             } else {
-                Text(L("Sistem", "System")).font(.system(size: 11)).foregroundColor(.white.opacity(0.45)).frame(width: 82)
+                Text(L("Sistem", "System")).font(.system(size: 11)).foregroundColor(Stil.soluk).frame(width: 82)
             }
         }
         .frame(height: 41)
@@ -387,7 +403,7 @@ struct SistemKapsayici: View {
     private func cubuk(_ o: Double, uyar: Bool) -> some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.16))
+                Capsule().fill(Stil.iz)
                 Capsule().fill(uyar ? Color.orange : Color.purple).frame(width: g.size.width * CGFloat(min(max(o, 0), 1)))
             }
             .frame(height: 5).frame(maxHeight: .infinity)
@@ -404,7 +420,7 @@ struct SistemKapsayici: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.ad).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                             if c.parcalar.contains(where: { $0.ad == "Kutu" && $0.yuzde == nil }) {
-                                Text(L("Kutu pili, kulaklık kutudayken gelir", "Case level shows when the buds are in it")).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
+                                Text(L("Kutu pili, kulaklık kutudayken gelir", "Case level shows when the buds are in it")).font(.system(size: 10)).foregroundColor(Stil.soluk)
                             }
                         }
                         Spacer()
@@ -412,7 +428,7 @@ struct SistemKapsayici: View {
                         if !c.parcalar.isEmpty {
                             ForEach(c.parcalar, id: \.ad) { p in
                                 VStack(spacing: 1) {
-                                    Text(p.ad == "Sol" ? L("Sol", "Left") : p.ad == "Sağ" ? L("Sağ", "Right") : L("Kutu", "Case")).font(.system(size: 10)).foregroundColor(.white.opacity(0.6))
+                                    Text(p.ad == "Sol" ? L("Sol", "Left") : p.ad == "Sağ" ? L("Sağ", "Right") : L("Kutu", "Case")).font(.system(size: 10)).foregroundColor(Stil.soluk)
                                     yuzde(p.yuzde)
                                 }
                                 .frame(width: 50)
@@ -425,7 +441,7 @@ struct SistemKapsayici: View {
                                 }
                             }
                             if c.yuzde == nil {
-                                Text(L("Pil bilgisi gelmedi", "No battery info")).font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
+                                Text(L("Pil bilgisi gelmedi", "No battery info")).font(.system(size: 12)).foregroundColor(Stil.soluk)
                             } else {
                                 yuzde(c.yuzde)
                             }
@@ -436,17 +452,17 @@ struct SistemKapsayici: View {
             }
             .padding(.horizontal, 14)
         }
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .zemin()
     }
 
     private func yuzde(_ y: Int?) -> some View {
         Text(y.map { Y($0) } ?? "-")
             .font(.system(size: 15, weight: .semibold).monospacedDigit())
-            .foregroundColor(y.map { $0 <= 20 ? .red : .green } ?? .white.opacity(0.5))
+            .foregroundColor(y.map { $0 <= 20 ? .red : .green } ?? Stil.soluk)
     }
 
     private func bos(_ m: String) -> some View {
-        Text(m).font(.system(size: 13)).foregroundColor(.white.opacity(0.6)).frame(maxWidth: .infinity).padding(.top, 50)
+        Text(m).font(.system(size: 13)).foregroundColor(Stil.soluk).frame(maxWidth: .infinity).padding(.top, 50)
     }
 }
 
@@ -456,11 +472,11 @@ struct ClaudeSekmesi: View {
     @ObservedObject var c: ClaudeIzleyici
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Stil.bosluk) {
             VStack(spacing: 0) {
                 if c.oturumlar.isEmpty {
                     Text(c.okundu ? L("Son 24 saatte Claude Code oturumu yok", "No Claude Code sessions in the last 24 hours") : L("Oturumlar okunuyor", "Reading sessions"))
-                        .font(.system(size: 13)).foregroundColor(.white.opacity(0.6)).frame(maxHeight: .infinity)
+                        .font(.system(size: 13)).foregroundColor(Stil.soluk).frame(maxHeight: .infinity)
                 }
                 ForEach(c.oturumlar) { o in
                     HStack(spacing: 11) {
@@ -474,16 +490,16 @@ struct ClaudeSekmesi: View {
             }
             .padding(.horizontal, 14).padding(.vertical, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+            .zemin()
             VStack(alignment: .leading, spacing: 4) {
-                Text(L("Son 5 saat", "Last 5 hours")).font(.system(size: 11)).foregroundColor(.white.opacity(0.6))
+                Text(L("Son 5 saat", "Last 5 hours")).font(.system(size: 11)).foregroundColor(Stil.soluk)
                 Text(ClaudeIzleyici.kisa(c.token)).font(.system(size: 22, weight: .semibold).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
-                Text(L("token, bu Mac'te", "tokens on this Mac")).font(.system(size: 12)).foregroundColor(.white.opacity(0.6))
+                Text(L("token, bu Mac'te", "tokens on this Mac")).font(.system(size: 12)).foregroundColor(Stil.soluk)
                 Spacer(minLength: 0)
             }
             .padding(14)
             .frame(width: 170, alignment: .leading).frame(maxHeight: .infinity)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
+            .zemin()
         }
         .onAppear { c.oku() }
     }

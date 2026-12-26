@@ -7,12 +7,13 @@ A small macOS app that turns the MacBook notch into a dynamic island. Written in
 ![Today](docs/today.png)
 ![Tools](docs/tools.png)
 ![Which app uses what](docs/apps.png)
+![Settings](docs/settings.png)
 
 The screenshots use sample data.
 
 ## Features
 
-- **Closed notch:** clock, date, battery and the cover of the current track. Short indicators for volume, brightness, charging, headphones, downloads and finished long jobs.
+- **Closed notch:** clock, date, battery and the cover of the current track. Short indicators for volume, brightness, charging, headphones, downloads and finished long jobs. Small marks show when the Mac is kept awake or the microphone is muted.
 - **Music:** Spotify and Apple Music controls, cover art, seekable progress bar.
 - **Today:** weather for your city, the next 24 hours of your calendar with a join button, timer.
 - **File shelf:** drag files in and out, AirDrop.
@@ -22,6 +23,8 @@ The screenshots use sample data.
 - **Device batteries:** connected Bluetooth devices, with separate left, right and case levels for Galaxy Buds.
 - **Data counter:** start, pause and reset. Handy on a limited mobile plan.
 - **Battery:** charge limit, one-time charge to 100%, Low Power Mode.
+- **Keyboard:** Control-Option-N opens and closes the panel from anywhere. Command-1 to Command-7 or the arrow keys switch tabs, Command-comma opens settings, Escape closes.
+- **Settings:** open at login, your own shortcut, open on hover or click, indicators, sounds, Claude tab.
 - **Claude Code sessions:** status and token count from local records.
 
 The interface is in Turkish on a Turkish Mac and in English everywhere else.
@@ -43,11 +46,11 @@ To test with the real window and services:
 ./Centik.app/Contents/MacOS/Centik --canli testler
 ```
 
-This briefly changes the volume and the charge limit and puts them back. It also downloads 5 MB.
+This briefly changes the volume, the charge limit and the open at login setting and puts them back. It also downloads 5 MB.
 
 ## Permissions
 
-Location, calendar, camera, Bluetooth, automation (Spotify, Music, System Events) and screen recording are requested when you use the feature that needs them. The app is not signed with a developer certificate, so macOS may ask again after every build.
+Location, calendar, camera, Bluetooth, automation (Spotify, Music, System Events) and screen recording are requested when you use the feature that needs them. If access is missing, the panel says so and links to the right settings page. The keyboard shortcut needs no permission. The app is not signed with a developer certificate, so macOS may ask again after every build.
 
 ## Privacy
 
@@ -74,6 +77,7 @@ Comments are in English. Type, function and file names are in Turkish, and so is
 | `Pil.swift`, `Samsung.swift` | Device batteries, Galaxy Buds |
 | `PilAyar.swift` | Mac battery settings |
 | `VeriSayaci.swift` | Data counter |
+| `Ayarlar.swift` | Settings, keyboard shortcut, shared style |
 | `Dil.swift` | Interface language |
 
 ## Credits

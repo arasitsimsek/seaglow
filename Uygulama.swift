@@ -18,7 +18,7 @@ enum Ayar {
 
 // MARK: - State
 
-enum Sekme { case muzik, bugun, raf, not, araclar, ayna, sistem, claude, pil }
+enum Sekme { case muzik, bugun, raf, not, araclar, ayna, sistem, claude, pil, ayarlar }
 
 /// Short-lived indicator for sound, brightness, charging and headphones.
 struct Gosterge: Equatable {
@@ -97,6 +97,26 @@ final class Durum: ObservableObject {
     let hava = Hava()
     let veri: VeriSayaci
     let pilAyar = PilAyar()
+    let ayarlar: Ayarlar
+    /// False when neither Spotify nor Music is open.
+    @Published private(set) var oynaticiVar = true
+
+    /// Tabs in the order of Command-1, Command-2 and so on.
+    var sekmeler: [Sekme] {
+        [.muzik, .bugun, .raf, .not, .araclar, .sistem] + (ayarlar.claudeSekmesi ? [.claude] : [])
+    }
+
+    /// The player that macOS does not let Centik control.
+    var izinsizOynatici: String? {
+        let red = Otomasyon.ortak.reddedilen
+        if let o = oynatici { return red.contains(o.rawValue) ? o.rawValue : nil }
+        return Oynatici.allCases.first { red.contains($0.rawValue) && $0.acikMi }?.rawValue
+    }
+
+    private func oynaticiyaBak() {
+        let var_ = Oynatici.allCases.contains { $0.acikMi }
+        if var_ != oynaticiVar { oynaticiVar = var_ }
+    }
     @Published var doluyor = false
     @Published var cikisOnay = false
 
@@ -126,13 +146,18 @@ final class Durum: ObservableObject {
     var suruklemeDegisti: ((Bool) -> Void)?
     var klavyeIste: (() -> Void)?
     var kapatIste: (() -> Void)?
+    var acIste: (() -> Void)?
 
     init(kaliciNot: Bool = true) {
         notlar = Notlar(kalici: kaliciNot)
         araclar = Araclar(kalici: kaliciNot)
+        ayarlar = Ayarlar(kalici: kaliciNot)
         veri = VeriSayaci(anahtar: kaliciNot ? "veriSayaci" : nil)
         pilAyar.$dusukGuc.removeDuplicates().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
         sistem.$gorunum.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        ayarlar.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        araclar.$uyanik.merge(with: araclar.$mikrofonKapali).sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        Otomasyon.ortak.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
         takvim.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
         indirmeler.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
         sayac.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
@@ -184,7 +209,7 @@ final class Durum: ObservableObject {
         }
         indirmeler.basla()
         surecler.bitti = { [weak self] i in
-            NSSound(named: "Glass")?.play()
+            self?.ayarlar.bitisSesiCal()
             self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: i.ad, ek: sureKisa(i.gecen), renk: .green), saniye: 10)
         }
         cihazlar.azaldi = { [weak self] c in
@@ -194,10 +219,11 @@ final class Durum: ObservableObject {
         araclar.goster = { [weak self] g, s in self?.goster(g, saniye: s) }
         araclar.paneliKapat = { [weak self] in self?.kapatIste?() }
         sayac.bitti = { [weak self] in
-            NSSound(named: "Glass")?.play()
+            self?.ayarlar.bitisSesiCal()
             self?.goster(Gosterge(ikon: "timer", metin: L("Süre", "Timer"), ek: L("Doldu", "Done"), renk: .orange), saniye: 6)
         }
         ses.sesDegisti = { [weak self] v, sessiz in
+            guard self?.ayarlar.gostergeler == true else { return }
             let ikon = sessiz || v == 0 ? "speaker.slash.fill" : (v < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
             self?.goster(Gosterge(ikon: ikon, oran: sessiz ? 0 : v), saniye: 1.5)
         }
@@ -213,6 +239,7 @@ final class Durum: ObservableObject {
         }
         ses.basla()
         parlaklik.degisti = { [weak self] v in
+            guard self?.ayarlar.gostergeler == true else { return }
             self?.goster(Gosterge(ikon: "sun.max.fill", oran: v), saniye: 1.5)
         }
         parlaklik.basla()
@@ -236,6 +263,8 @@ final class Durum: ObservableObject {
         pano.kontrol()
         indirmeler.olc()
         veri.olc()
+        if tik % 2 == 0 { araclar.mikrofonOku() }
+        if acik, sekme == .muzik { oynaticiyaBak() }
         if acik, sekme == .sistem { sistem.olc() }
         let liste = acik && sekme == .sistem && sistem.gorunum == .uygulamalar
         if tik % 10 == 0 || (liste && (tik % 3 == 0 || !surecler.hazir)) { surecler.olc(liste: liste) }
@@ -256,6 +285,8 @@ final class Durum: ObservableObject {
         NSApp.activate(ignoringOtherApps: true)
         s.perform(withItems: raf)
     }
+
+    func ornekOynatici() { oynatici = .spotify }
 
     func ornekDoldur() {
         parca = L("Gece vapuru", "Night ferry"); sanatci = L("Örnek sanatçı", "Sample artist"); caliyor = true
@@ -362,6 +393,8 @@ final class Durum: ObservableObject {
 
     func yenile() {
         pilOku()
+        oynaticiyaBak()
+        if !Otomasyon.ortak.reddedilen.isEmpty { ilkParcayiSor() }      // access may have been granted meanwhile
         if let o = oynatici, o.acikMi, !parca.isEmpty { ayrintiSor(o) }
     }
 
@@ -477,6 +510,9 @@ final class Durum: ObservableObject {
     func rafaEkle(_ url: URL) {
         if !raf.contains(url) { raf.append(url) }
     }
+
+    /// Only the shelf entry goes away, the file stays where it is.
+    func raftanCikar(_ url: URL) { raf.removeAll { $0 == url } }
 
     private func ilkParcayiSor() {
         for o in Oynatici.allCases where o.acikMi {
@@ -597,7 +633,11 @@ enum Betik {
             }
             let metin = String(decoding: veri, as: UTF8.self)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            Task { @MainActor in bitince(metin) }
+            let red = p.terminationStatus != 0 && Otomasyon.reddedildiMi(String(decoding: hata, as: UTF8.self))
+            Task { @MainActor in
+                if let u = Otomasyon.hedef(kod) { Otomasyon.ortak.isle(u, red: red) }
+                bitince(metin)
+            }
         }
     }
 }
@@ -669,7 +709,7 @@ struct Kapak: View {
                     Color(white: 0.16)
                     Image(systemName: "music.note")
                         .font(.system(size: boy * 0.36, weight: .medium))
-                        .foregroundColor(.white.opacity(0.45))
+                        .foregroundColor(Stil.soluk)
                 }
             }
         }
@@ -737,7 +777,7 @@ struct CentikGorunumu: View {
             if d.acik {
                 acikIcerik.transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
             } else {
-                kapaliIcerik.transition(.opacity)
+                kapaliIcerik.contentShape(Rectangle()).onTapGesture { d.acIste?() }.transition(.opacity)
             }
         }
         .frame(width: boyut.width, height: boyut.height)
@@ -776,7 +816,7 @@ struct CentikGorunumu: View {
                     Spacer(minLength: d.centik.width)
                     if let o = g.oran {
                         ZStack(alignment: .leading) {
-                            Capsule().fill(Color.white.opacity(0.22))
+                            Capsule().fill(Stil.iz)
                             Capsule().fill(Color.white).frame(width: 62 * CGFloat(min(max(o, 0), 1)))
                         }
                         .frame(width: 62, height: 5)
@@ -793,6 +833,7 @@ struct CentikGorunumu: View {
             case .muzik, .bos:
                 if d.caliyor { Kapak(d: d, boy: 21).padding(.trailing, 7) }
                 Text(d.saatYazi)
+                isaretler
                 Spacer(minLength: d.centik.width)
                 Text(d.tarihYazi).fixedSize()
                 PilRozeti(yuzde: d.pil, sarjda: d.sarjda, dusukGuc: d.pilAyar.dusukGuc).padding(.leading, 5)
@@ -803,10 +844,26 @@ struct CentikGorunumu: View {
         .frame(height: d.centik.height)
     }
 
+    /// Small marks next to the clock while the Mac is kept awake or the microphone is muted.
+    private var isaretler: some View {
+        HStack(spacing: 4) {
+            if d.araclar.uyanik {
+                Image(systemName: "cup.and.saucer.fill").foregroundColor(Stil.etkin).accessibilityLabel(L("Uyanık tutuluyor", "Kept awake"))
+            }
+            if d.araclar.mikrofonKapali {
+                Image(systemName: "mic.slash.fill").foregroundColor(.red).accessibilityLabel(L("Mikrofon kapalı", "Mic is off"))
+            }
+        }
+        .font(.system(size: 9.5, weight: .semibold))
+        .fixedSize()
+        .padding(.leading, 6)
+    }
+
     /// During a running task the clock and battery stay, the task replaces the date.
     @ViewBuilder private func sureli(_ ikon: String, _ yazi: String, _ renk: Color) -> some View {
         if d.caliyor { Kapak(d: d, boy: 21).padding(.trailing, 7) }
         Text(d.saatYazi)
+        isaretler
         Spacer(minLength: d.centik.width)
         Image(systemName: ikon).foregroundColor(renk).padding(.trailing, 5)
         Text(yazi).foregroundColor(renk).fixedSize()
@@ -823,7 +880,7 @@ struct CentikGorunumu: View {
                 case .sistem: SistemKapsayici(s: d.sistem, surecler: d.surecler, cihazlar: d.cihazlar, veri: d.veri).onAppear { d.sistem.olc() }
                 case .bugun: BugunSekmesi(takvim: d.takvim, sayac: d.sayac, hava: d.hava)
                 case .not:
-                    HStack(spacing: 12) {
+                    HStack(spacing: Stil.bosluk) {
                         NotSekmesi(notlar: d.notlar) { d.kapatIste?() }
                         PanoListesi(pano: d.pano).frame(width: 250)
                     }
@@ -835,6 +892,7 @@ struct CentikGorunumu: View {
                         d.sekme = .sistem
                     }
                 case .claude: ClaudeSekmesi(c: d.claude)
+                case .ayarlar: AyarlarSekmesi(a: d.ayarlar)
                 case .ayna: AynaSekmesi(kamera: d.kamera)
                 }
             }
@@ -849,13 +907,7 @@ struct CentikGorunumu: View {
     // The middle is empty because it sits behind the real notch.
     private var ustSerit: some View {
         HStack(spacing: 2) {
-            sekmeDugmesi("music.note", L("Müzik", "Music"), .muzik)
-            sekmeDugmesi("calendar", L("Bugün", "Today"), .bugun)
-            sekmeDugmesi("tray.fill", L("Dosya rafı", "File shelf"), .raf)
-            sekmeDugmesi("square.and.pencil", L("Notlar ve pano", "Notes and clipboard"), .not)
-            sekmeDugmesi("wrench.and.screwdriver.fill", L("Araçlar", "Tools"), .araclar)
-            sekmeDugmesi("gauge.with.dots.needle.50percent", L("Sistem", "System"), .sistem)
-            sekmeDugmesi("sparkles", L("Claude oturumları", "Claude sessions"), .claude)
+            ForEach(Array(d.sekmeler.enumerated()), id: \.element) { i, s in sekmeDugmesi(s, i + 1) }
             Spacer()
             if let g = d.gosterge {
                 // Results are visible with the panel open too, such as "Copied" or "Failed".
@@ -864,7 +916,7 @@ struct CentikGorunumu: View {
                     if !g.metin.isEmpty { Text(g.metin).lineLimit(1).truncationMode(.middle) }
                     Text(g.oran.map { Y(Int(($0 * 100).rounded())) } ?? g.ek).foregroundColor(g.renk).fixedSize()
                 }
-                .frame(maxWidth: 200, alignment: .trailing)
+                .frame(maxWidth: 146, alignment: .trailing)
                 .padding(.trailing, 8)
             } else {
             TimelineView(.everyMinute) { t in
@@ -872,21 +924,29 @@ struct CentikGorunumu: View {
             }
             Button { d.sekme = .pil } label: {
                 HStack(spacing: 4) {
-                    Text(Y(d.pil)).foregroundColor(.white.opacity(d.sekme == .pil ? 1 : 0.6))
+                    Text(Y(d.pil)).foregroundColor(d.sekme == .pil ? .white : Stil.soluk)
                     Image(systemName: d.sarjda ? "bolt.fill" : pilSimgesi)
-                        .foregroundColor(d.sarjda ? .green : (d.pil <= 20 ? .red : .white.opacity(0.6)))
+                        .foregroundColor(d.sarjda ? .green : (d.pil <= 20 ? .red : Stil.soluk))
                 }
                 .padding(.horizontal, 8)
                 .frame(height: 22)
-                .background(Capsule().fill(Color.white.opacity(d.sekme == .pil ? 0.16 : 0)))
+                .background(Capsule().fill(d.sekme == .pil ? Stil.dugme : .clear))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain).help(L("Pil", "Battery")).accessibilityLabel(L("Pil, yüzde \(d.pil)", "Battery, \(d.pil) percent"))
             }
+            Button { d.sekme = .ayarlar } label: {
+                Image(systemName: "gearshape.fill")
+                    .foregroundColor(d.sekme == .ayarlar ? .white : Stil.soluk)
+                    .frame(width: 28, height: 22)
+                    .background(Capsule().fill(d.sekme == .ayarlar ? Stil.dugme : .clear))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).help(L("Ayarlar", "Settings") + "  ⌘,").accessibilityLabel(L("Ayarlar", "Settings"))
             Button { d.cikis() } label: {
                 Group {
                     if d.cikisOnay { Text(L("Çık?", "Quit?")).foregroundColor(.white) }
-                    else { Image(systemName: "power").foregroundColor(.white.opacity(0.6)) }
+                    else { Image(systemName: "power").foregroundColor(Stil.soluk) }
                 }
                 .frame(width: d.cikisOnay ? 40 : 26, height: 22)
                 .background(Capsule().fill(d.cikisOnay ? Color.red : Color.clear))
@@ -909,7 +969,20 @@ struct CentikGorunumu: View {
         }
     }
 
-    private func sekmeDugmesi(_ ikon: String, _ ad: String, _ s: Sekme) -> some View {
+    private func tanim(_ s: Sekme) -> (String, String) {
+        switch s {
+        case .bugun: return ("calendar", L("Bugün", "Today"))
+        case .raf: return ("tray.fill", L("Dosya rafı", "File shelf"))
+        case .not: return ("square.and.pencil", L("Notlar ve pano", "Notes and clipboard"))
+        case .araclar: return ("wrench.and.screwdriver.fill", L("Araçlar", "Tools"))
+        case .sistem: return ("gauge.with.dots.needle.50percent", L("Sistem", "System"))
+        case .claude: return ("sparkles", L("Claude oturumları", "Claude sessions"))
+        default: return ("music.note", L("Müzik", "Music"))
+        }
+    }
+
+    private func sekmeDugmesi(_ s: Sekme, _ sira: Int) -> some View {
+        let (ikon, ad) = tanim(s)
         let secili = d.sekme == s || (s == .araclar && d.sekme == .ayna)
         return Button {
             d.sekme = s
@@ -917,14 +990,14 @@ struct CentikGorunumu: View {
             Image(systemName: ikon)
                 .font(.system(size: 11, weight: .semibold))
                 .frame(width: 28, height: 22)
-                .background(Capsule().fill(Color.white.opacity(secili ? 0.16 : 0)))
-                .foregroundColor(.white.opacity(secili ? 1 : 0.5))
+                .background(Capsule().fill(secili ? Stil.dugme : .clear))
+                .foregroundColor(secili ? .white : Stil.soluk)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(ad)
         .accessibilityAddTraits(secili ? .isSelected : [])
-        .help(ad)
+        .help("\(ad)  ⌘\(sira)")
     }
 
     private var muzik: some View {
@@ -939,9 +1012,16 @@ struct CentikGorunumu: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(d.parca.isEmpty ? L("Çalan bir şey yok", "Nothing playing") : d.parca)
                             .font(.system(size: 16, weight: .semibold))
+                        if let o = d.izinsizOynatici {
+                            HStack(spacing: 8) {
+                                Text(L("\(o) kontrol izni kapalı", "No permission to control \(o)")).font(.system(size: 12)).foregroundColor(.orange)
+                                Hap(ad: L("Ayarları aç", "Open Settings")) { Otomasyon.ayarlariAc() }
+                            }
+                        } else {
                         Text(d.parca.isEmpty ? L("Spotify veya Apple Music'te bir şey aç", "Play something in Spotify or Apple Music") : d.sanatci)
                             .font(.system(size: 13))
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(Stil.soluk)
+                        }
                     }
                     .lineLimit(1)
                     Spacer(minLength: 10)
@@ -956,6 +1036,8 @@ struct CentikGorunumu: View {
                     dugme("forward.fill", 17, L("Sonraki", "Next")) { d.komut("next track") }
                 }
                 .frame(maxWidth: .infinity)
+                .disabled(!d.oynaticiVar || d.izinsizOynatici != nil)
+                .opacity(!d.oynaticiVar || d.izinsizOynatici != nil ? 0.35 : 1)
             }
         }
     }
@@ -967,7 +1049,7 @@ struct CentikGorunumu: View {
                 Text(saat(k))
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.18))
+                        Capsule().fill(Stil.iz)
                         Capsule().fill(d.vurgu)
                             .frame(width: d.sureSn > 0 ? g.size.width * CGFloat(k / d.sureSn) : 0)
                     }
@@ -989,7 +1071,7 @@ struct CentikGorunumu: View {
                 Text(saat(d.sureSn))
             }
             .font(.system(size: 11).monospacedDigit())
-            .foregroundColor(.white.opacity(0.55))
+            .foregroundColor(Stil.soluk)
         }
     }
 
@@ -1000,14 +1082,13 @@ struct CentikGorunumu: View {
 
     private var rafGorunumu: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.white.opacity(d.hedefte ? 0.14 : 0.06))
+            Color.clear.zemin(Stil.kose, d.hedefte ? Stil.dugme : Stil.yuzey)
             if d.raf.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 22))
                     Text(L("Dosyaları buraya bırak", "Drop files here")).font(.system(size: 13))
                 }
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(Stil.soluk)
             } else {
                 HStack(spacing: 0) {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1040,6 +1121,22 @@ struct CentikGorunumu: View {
         .contentShape(Rectangle())
         .onDrag { NSItemProvider(object: url as NSURL) }
         .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
+        .overlay(alignment: .topTrailing) {
+            Button { d.raftanCikar(url) } label: {
+                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundColor(.white)
+                    .frame(width: 17, height: 17)
+                    .background(Circle().fill(Color(white: 0.28)))
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(L("Raftan çıkar", "Remove from shelf"))
+            .accessibilityLabel(L("\(url.lastPathComponent) dosyasını raftan çıkar", "Remove \(url.lastPathComponent) from shelf"))
+            .offset(x: -2, y: -5)
+        }
+        .contextMenu {
+            Button(L("Aç", "Open")) { NSWorkspace.shared.open(url) }
+            Button(L("Finder'da göster", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            Button(L("Raftan çıkar", "Remove from shelf")) { d.raftanCikar(url) }
+        }
     }
 
     private func dugme(_ ikon: String, _ boy: CGFloat, _ ad: String,
@@ -1097,6 +1194,10 @@ final class Uygulama: NSObject, NSApplicationDelegate {
     private var kapatma: DispatchWorkItem?
     private var bekleyen: DispatchWorkItem?
     private var izleme: AnyCancellable?
+    let kisayol = KisayolDinleyici()
+    private(set) var kisayolKayitli = false
+    /// Opened from the keyboard: stays open until esc, the shortcut or a click elsewhere.
+    private var sabit = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
         panel = CentikPaneli(contentRect: .zero,
@@ -1124,13 +1225,38 @@ final class Uygulama: NSObject, NSApplicationDelegate {
             self?.durum.notlar.odakIste += 1
         }
         durum.kapatIste = { [weak self] in self?.kapat() }
+        durum.acIste = { [weak self] in
+            guard let self, !self.durum.acik else { return }
+            self.ac()
+        }
+        let ayarlar = durum.ayarlar
+        kisayol.basildi = { [weak self] in self?.kisayolBasildi() }
+        ayarlar.kisayolAta = { [weak self] k in self?.kisayol.ata(k) ?? false }
+        ayarlar.kayitDegisti = { [weak self] acik in
+            guard let self else { return }
+            // Let go of the old shortcut, otherwise pressing it again would not reach the recorder.
+            self.kisayol.ata(acik ? nil : ayarlar.kisayol)
+            if acik { self.panel.makeKey() }
+        }
+        kisayolKayitli = kisayol.ata(ayarlar.kisayol)
+        if !kisayolKayitli { ayarlar.kisayolUyarisi = L("Bu kısayol kullanımda", "Already in use") }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            let islendi = MainActor.assumeIsolated { self?.tusIsle(e) ?? false }
+            return islendi ? nil : e
+        }
         // The window grows or shrinks when the closed content changes.
         izleme = durum.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
             self?.pencereyiAyarla()
         }
         NotificationCenter.default.addObserver(
             forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
-        ) { [weak self] _ in Task { @MainActor in self?.fareyiDegerlendir() } }
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.sabit = false
+                self?.durum.ayarlar.kaydediyor = false
+                self?.fareyiDegerlendir()
+            }
+        }
         durum.suruklemeDegisti = { [weak self] uzerinde in self?.surukleme(uzerinde) }
 
         NotificationCenter.default.addObserver(
@@ -1176,6 +1302,8 @@ final class Uygulama: NSObject, NSApplicationDelegate {
         bekleyen?.cancel()
         bekleyen = nil
         guard icinde != durum.acik else { return }
+        if icinde, !durum.ayarlar.uzerindeAc { return }
+        if !icinde, sabit || durum.ayarlar.kaydediyor { return }
         if !icinde, (panel.isKeyWindow && !durum.notlar.taslak.isEmpty) || durum.hedefte { return }   // writing a note or dragging a file
         // Do not open on the way to a menu, do not close on a small slip.
         let is_ = DispatchWorkItem { [weak self] in
@@ -1208,8 +1336,74 @@ final class Uygulama: NSObject, NSApplicationDelegate {
         durum.yenile()
     }
 
+    // MARK: Keyboard
+
+    func kisayolBasildi() {
+        if durum.acik { return kapat() }
+        sabit = true
+        ac()
+        panel.makeKey()
+        if durum.sekme == .not { notaOdaklan() }
+    }
+
+    private func sekmeyeGit(_ s: Sekme) {
+        durum.sekme = s
+        if s == .not { notaOdaklan() }
+    }
+
+    private func notaOdaklan() {
+        // The text field must be on screen before it can take the focus.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.durum.notlar.odakIste += 1 }
+    }
+
+    /// Returns true when the key was used here and must not go any further.
+    func tusIsle(_ e: NSEvent) -> Bool {
+        guard durum.acik, panel.isKeyWindow else { return false }
+        let a = durum.ayarlar
+        let basili = e.modifierFlags.intersection([.command, .control, .option, .shift])
+        if a.kaydediyor {
+            if e.keyCode == 53 {
+                a.kaydediyor = false
+            } else if e.keyCode == 51, basili.isEmpty {
+                a.kaydediyor = false
+                a.kisayolDegistir(nil)
+            } else if let k = Kisayol(e) {
+                a.kaydediyor = false
+                a.kisayolDegistir(k)
+            } else {
+                a.kisayolUyarisi = L("⌃⌥ ya da ⇧⌘ gibi iki tuş", "Use two, like ⌃⌥ or ⇧⌘")
+            }
+            return true
+        }
+        let yazan = panel.firstResponder as? NSTextView
+        if e.keyCode == 53 {
+            if durum.sekme == .not, durum.notlar.okunan != nil { durum.notlar.okunan = nil } else { kapat() }
+            return true
+        }
+        let harf = e.charactersIgnoringModifiers?.lowercased() ?? ""
+        if basili == .command {
+            if let n = Int(harf), durum.sekmeler.indices.contains(n - 1) { sekmeyeGit(durum.sekmeler[n - 1]); return true }
+            if harf == "," { durum.sekme = .ayarlar; return true }
+            // There is no menu bar menu, so the text field would not know these on its own.
+            let islem: [String: Selector] = ["v": #selector(NSText.paste(_:)), "c": #selector(NSText.copy(_:)),
+                                             "x": #selector(NSText.cut(_:)), "a": #selector(NSText.selectAll(_:))]
+            if let yazan, let s = islem[harf] { return yazan.tryToPerform(s, with: nil) }
+        }
+        if basili.isEmpty, yazan == nil, e.keyCode == 123 || e.keyCode == 124 {
+            let l = durum.sekmeler, yon = e.keyCode == 124 ? 1 : -1
+            let i = l.firstIndex(of: durum.sekme == .ayna ? .araclar : durum.sekme)
+            sekmeyeGit(l[((i ?? (yon > 0 ? -1 : 0)) + yon + l.count) % l.count])
+            return true
+        }
+        return false
+    }
+
     private func kapat() {
         durum.acik = false
+        sabit = false
+        durum.ayarlar.kaydediyor = false
+        durum.notlar.okunan = nil
+        if durum.sekme == .ayarlar || !durum.ayarlar.claudeSekmesi && durum.sekme == .claude { durum.sekme = .muzik }
         if durum.sekme == .ayna { durum.sekme = .araclar }   // the camera must not start by itself
         if panel.isKeyWindow {
             // Give the keyboard back to the previous app.

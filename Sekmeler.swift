@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import AVFoundation
 
-private let soluk = Color.white.opacity(0.6)
+private var soluk: Color { Stil.soluk }
 
 struct Kart<Icerik: View>: View {
     @ViewBuilder var icerik: Icerik
@@ -10,7 +10,7 @@ struct Kart<Icerik: View>: View {
         icerik
             .padding(14)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.07)))
+            .zemin()
     }
 }
 
@@ -25,7 +25,7 @@ struct Hap: View {
                 .padding(.horizontal, 11)
                 .frame(height: 25)
                 .foregroundColor(dolu ? .black : .white)
-                .background(Capsule().fill(Color.white.opacity(dolu ? 1 : 0.14)))
+                .background(Capsule().fill(dolu ? Color.white : Stil.dugme))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -44,7 +44,7 @@ struct BugunSekmesi: View {
     @ObservedObject var hava: Hava
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Stil.bosluk) {
             Kart { havaDurumu }.frame(width: 190)
             Kart { toplanti }
             Kart { zamanlayici }.frame(width: 196)
@@ -170,7 +170,7 @@ struct PanoListesi: View {
         }
         .padding(11)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+        .zemin()
     }
 
     private func oge(_ o: PanoOgesi) -> some View {
@@ -191,7 +191,7 @@ struct PanoListesi: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 28)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.09)))
+            .zemin(Stil.icKose)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -205,6 +205,30 @@ struct NotSekmesi: View {
     @FocusState private var odak: Bool
 
     var body: some View {
+        Group {
+            if let n = notlar.okunan { tamNot(n) } else { yazmaVeListe }
+        }
+        .onChange(of: notlar.odakIste) { _, _ in odak = true }
+    }
+
+    private func tamNot(_ n: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Hap(ad: L("Geri", "Back")) { notlar.okunan = nil }
+                Spacer()
+                Hap(ad: notlar.kopyalanan == n ? L("Kopyalandı", "Copied") : L("Kopyala", "Copy"), dolu: true) { notlar.kopyala(n) }
+            }
+            ScrollView {
+                Text(n).font(.system(size: 13)).lineSpacing(2).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxHeight: .infinity)
+        .zemin()
+    }
+
+    private var yazmaVeListe: some View {
         VStack(spacing: 8) {
             TextField(L("Not yaz, Enter'a bas", "Type a note, press Return"), text: $notlar.taslak)
                 .textFieldStyle(.plain)
@@ -218,7 +242,7 @@ struct NotSekmesi: View {
                 .onExitCommand(perform: kapat)
                 .padding(.horizontal, 12)
                 .frame(height: 34)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.12)))
+                .zemin(Stil.icKose)
             ScrollView {
                 VStack(spacing: 0) {
                     if notlar.silinen != nil {
@@ -233,8 +257,17 @@ struct NotSekmesi: View {
                     }
                     ForEach(Array(notlar.liste.enumerated()), id: \.offset) { i, n in
                         HStack {
-                            Text(n).font(.system(size: 13)).lineLimit(1)
-                            Spacer()
+                            Button { notlar.okunan = n } label: {
+                                Text(n.replacingOccurrences(of: "\n", with: " ")).font(.system(size: 13)).lineLimit(1)
+                                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(L("Notun tamamını aç", "Open the full note"))
+                            Button { notlar.kopyala(n) } label: {
+                                Image(systemName: notlar.kopyalanan == n ? "checkmark" : "doc.on.doc").font(.system(size: 10))
+                                    .foregroundColor(notlar.kopyalanan == n ? .green : soluk)
+                                    .frame(width: 24, height: 24).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).help(L("Kopyala", "Copy")).accessibilityLabel(L("Notu kopyala", "Copy note"))
                             Button { notlar.sil(i) } label: {
                                 Image(systemName: "xmark").font(.system(size: 10)).foregroundColor(soluk)
                                     .frame(width: 24, height: 24).contentShape(Rectangle())
@@ -246,7 +279,6 @@ struct NotSekmesi: View {
                 }
             }
         }
-        .onChange(of: notlar.odakIste) { _, _ in odak = true }
     }
 }
 
@@ -259,7 +291,7 @@ struct AynaSekmesi: View {
             if izin == .authorized {
                 Kamera()
                     .frame(width: 216)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: Stil.kose, style: .continuous))
                     .frame(maxWidth: .infinity)
             } else {
                 Kart {
