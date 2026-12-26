@@ -1,0 +1,1190 @@
+import AppKit
+import SwiftUI
+import IOKit.ps
+import Combine
+import UniformTypeIdentifiers
+
+// MARK: - Ayarlar
+
+enum Ayar {
+    static let acikBoyut = CGSize(width: 700, height: 204)
+    static let sure: Double = 0.42          // açılma/kapanma animasyonu (saniye)
+}
+
+// MARK: - Durum
+
+enum Sekme { case muzik, bugun, raf, not, araclar, ayna, sistem, claude, pil }
+
+/// Ses, parlaklık, şarj ve kulaklık için kısa süreli gösterge.
+struct Gosterge: Equatable {
+    var ikon: String
+    var metin = ""
+    var ek = ""
+    var oran: Double?
+    var renk = Color.white
+}
+
+/// Çentik kapalıyken gösterilen içerik. Sıra önceliktir.
+enum Canli: Equatable {
+    case gosterge, toplanti, sayac, indirme, muzik, bos
+
+    /// Çentiğin bir yanındaki genişlik. Saat ve tarih gösterilirken nil, tarihe göre ölçülür.
+    var kanat: CGFloat? {
+        switch self {
+        case .gosterge: return 104
+        case .indirme: return 112
+        case .toplanti, .sayac: return 64
+        case .muzik, .bos: return nil
+        }
+    }
+}
+
+enum Oynatici: String, CaseIterable {
+    case spotify = "Spotify"
+    case music = "Music"
+
+    var bundleID: String {
+        switch self {
+        case .spotify: return "com.spotify.client"
+        case .music: return "com.apple.Music"
+        }
+    }
+
+    var bildirim: Notification.Name {
+        switch self {
+        case .spotify: return Notification.Name("com.spotify.client.PlaybackStateChanged")
+        case .music: return Notification.Name("com.apple.Music.playerInfo")
+        }
+    }
+
+    var acikMi: Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+}
+
+@MainActor
+final class Durum: ObservableObject {
+    @Published var acik = false
+    @Published var parca = ""
+    @Published var sanatci = ""
+    @Published var caliyor = false
+    @Published var pil = 0
+    @Published var sarjda = false
+    @Published var centik = CGSize(width: 190, height: 32)
+    @Published var sekme = Sekme.muzik
+    @Published var kapak: NSImage?
+    @Published var vurgu = Color(red: 0.62, green: 0.64, blue: 0.70)
+    @Published var sureSn: Double = 0
+    @Published var raf: [URL] = []
+    @Published var hedefte = false
+    @Published private var konumSn: Double = 0
+    @Published private var konumAni = Date()
+
+    @Published var gosterge: Gosterge?
+    @Published var simdi = Date()
+
+    let takvim = Takvim()
+    let sayac = Zamanlayici()
+    let pano = Pano()
+    let kamera = KameraIzni()
+    let sistem = Sistem()
+    let surecler = Surecler()
+    let indirmeler = Indirmeler()
+    let cihazlar = Cihazlar()
+    let hava = Hava()
+    let veri: VeriSayaci
+    let pilAyar = PilAyar()
+    @Published var doluyor = false
+    @Published var pilKalan: Int?
+
+    /// Uygulama listesi daha uzun bir panel ister.
+    var acikBoyut: CGSize {
+        var b = Ayar.acikBoyut
+        if sekme == .sistem, sistem.gorunum == .uygulamalar { b.height = 350 }
+        return b
+    }
+    let claude = ClaudeIzleyici()
+    let araclar: Araclar
+    let notlar: Notlar
+    private let ses = SesIzleyici()
+    let parlaklik = ParlaklikIzleyici()
+    private var abonelik = Set<AnyCancellable>()
+    private var gostergeKapat: DispatchWorkItem?
+    private var pilOkundu = false
+
+    var suruklemeDegisti: ((Bool) -> Void)?
+    var klavyeIste: (() -> Void)?
+    var kapatIste: (() -> Void)?
+
+    init(kaliciNot: Bool = true) {
+        notlar = Notlar(kalici: kaliciNot)
+        araclar = Araclar(kalici: kaliciNot)
+        veri = VeriSayaci(anahtar: kaliciNot ? "veriSayaci" : nil)
+        pilAyar.$dusukGuc.removeDuplicates().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        sistem.$gorunum.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        takvim.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        indirmeler.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+        sayac.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &abonelik)
+    }
+
+    /// Toplantıya 5 dakikadan az kaldıysa kalan saniye.
+    var toplantiyaKalan: Double? {
+        guard let t = takvim.siradaki else { return nil }
+        let k = t.basla.timeIntervalSince(simdi)
+        return k > 0 && k <= 300 ? k : nil
+    }
+
+    @Published private(set) var saatYazi = SaatTarih.saat(Date())
+    @Published private(set) var tarihYazi = SaatTarih.tarih(Date())
+
+    /// Kanat, kısa tarihin ("21 Ara, Pzt") genişliğine göre ölçülür.
+    var kanat: CGFloat { canli.kanat ?? SaatTarih.genislik(tarihYazi) + PilRozeti.genislik + 5 + 24 }
+
+    private func saatiYenile(_ an: Date) {
+        let s = SaatTarih.saat(an), t = SaatTarih.tarih(an)
+        if s != saatYazi { saatYazi = s }
+        if t != tarihYazi { tarihYazi = t }
+    }
+
+    var canli: Canli {
+        if gosterge != nil { return .gosterge }
+        if toplantiyaKalan != nil { return .toplanti }
+        if sayac.kurulu { return .sayac }
+        if indirmeler.suan != nil { return .indirme }
+        return caliyor ? .muzik : .bos
+    }
+
+    func goster(_ g: Gosterge, saniye: Double) {
+        gostergeKapat?.cancel()
+        gosterge = g
+        let k = DispatchWorkItem { [weak self] in self?.gosterge = nil }
+        gostergeKapat = k
+        DispatchQueue.main.asyncAfter(deadline: .now() + saniye, execute: k)
+    }
+
+    private func servisleriBaslat() {
+        takvim.basla()
+        pilAyar.basla()
+        indirmeler.bitti = { [weak self] ad in
+            self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: ad, ek: "İndi", renk: .green), saniye: 4)
+        }
+        indirmeler.basla()
+        surecler.bitti = { [weak self] i in
+            NSSound(named: "Glass")?.play()
+            self?.goster(Gosterge(ikon: "checkmark.circle.fill", metin: i.ad, ek: sureKisa(i.gecen), renk: .green), saniye: 10)
+        }
+        cihazlar.azaldi = { [weak self] c in
+            self?.goster(Gosterge(ikon: c.ikon, metin: c.ad, ek: "%\(c.yuzde ?? 0)", renk: .red), saniye: 6)
+        }
+        cihazlar.oku()
+        araclar.goster = { [weak self] g, s in self?.goster(g, saniye: s) }
+        araclar.paneliKapat = { [weak self] in self?.kapatIste?() }
+        sayac.bitti = { [weak self] in
+            NSSound(named: "Glass")?.play()
+            self?.goster(Gosterge(ikon: "timer", metin: "Süre", ek: "Doldu", renk: .orange), saniye: 6)
+        }
+        ses.sesDegisti = { [weak self] v, sessiz in
+            let ikon = sessiz || v == 0 ? "speaker.slash.fill" : (v < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.2.fill")
+            self?.goster(Gosterge(ikon: ikon, oran: sessiz ? 0 : v), saniye: 1.5)
+        }
+        ses.kulaklikBaglandi = { [weak self] ad in
+            self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: "Bağlı"), saniye: 3)
+            // Kulaklık pilini bağlandıktan birkaç saniye sonra bildirir.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                self?.cihazlar.oku { l in
+                    guard let y = l.first(where: { PilKaynaklari.ayni($0.ad, ad) })?.yuzde else { return }
+                    self?.goster(Gosterge(ikon: "headphones", metin: ad, ek: "%\(y)", renk: y <= 20 ? .red : .green), saniye: 4)
+                }
+            }
+        }
+        ses.basla()
+        parlaklik.degisti = { [weak self] v in
+            self?.goster(Gosterge(ikon: "sun.max.fill", oran: v), saniye: 1.5)
+        }
+        parlaklik.basla()
+
+        // Fiş takılıp çıkarılınca sistem hemen haber verir.
+        let ben = Unmanaged.passUnretained(self).toOpaque()
+        if let kaynak = IOPSNotificationCreateRunLoopSource({ ptr in
+            guard let ptr else { return }
+            let d = Unmanaged<Durum>.fromOpaque(ptr).takeUnretainedValue()
+            Task { @MainActor in d.pilOku() }
+        }, ben)?.takeRetainedValue() {
+            CFRunLoopAddSource(CFRunLoopGetMain(), kaynak, .defaultMode)
+        }
+    }
+
+    private var tik = 0
+    private func saniyelik() {
+        tik += 1
+        let an = Date()
+        saatiYenile(an)
+        pano.kontrol()
+        indirmeler.olc()
+        veri.olc()
+        if acik, sekme == .sistem { sistem.olc() }
+        let liste = acik && sekme == .sistem && sistem.gorunum == .uygulamalar
+        if tik % 10 == 0 || (liste && (tik % 3 == 0 || !surecler.hazir)) { surecler.olc(liste: liste) }
+        let cihazAcik = acik && sekme == .sistem && sistem.gorunum == .cihazlar
+        if tik % 300 == 0 || (cihazAcik && tik % 10 == 0) { cihazlar.oku() }
+        if acik, sekme == .claude, tik % 5 == 0 { claude.oku() }
+        sayac.kontrol(an)
+        if tik % 30 == 0 { takvim.yenile() }
+        let yakin = takvim.siradaki.map { abs($0.basla.timeIntervalSince(an)) < 330 } ?? false
+        if sayac.calisiyor || yakin { simdi = an }
+    }
+
+    func airDrop() {
+        guard !raf.isEmpty, let s = NSSharingService(named: .sendViaAirDrop), s.canPerform(withItems: raf) else {
+            goster(Gosterge(ikon: "xmark.circle.fill", metin: "AirDrop", ek: "Kapalı", renk: .red), saniye: 2)
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        s.perform(withItems: raf)
+    }
+
+    func ornekDoldur() {
+        parca = "Gece vapuru"; sanatci = "Örnek sanatçı"; caliyor = true
+        sureSn = 221; konumSn = 84; konumAni = Date(); pil = 82
+        vurgu = Color(red: 0.95, green: 0.64, blue: 0.49)
+        raf = [URL(fileURLWithPath: "/System/Applications/Calendar.app"), URL(fileURLWithPath: "/etc/hosts")]
+        let b = Date().addingTimeInterval(1800)
+        takvim.izinli = true
+        takvim.siradaki = Toplanti(baslik: "Haftalık toplantı", basla: b, bitis: b.addingTimeInterval(1800),
+                                   baglanti: URL(string: "https://meet.google.com/"))
+        pano.ekle("Kopyalanan uzun bir metin örneği, kartta birkaç satıra yayılır.")
+        pano.ekle("0212 000 00 00")
+        hava.ornekYer()
+        surecler.dondur = true
+        hava.durum = HavaDurumu(derece: 9, hissedilen: 6, kod: 61, gunduz: false, saatler: [
+            .init(id: "23", derece: 8, ikon: "cloud.rain.fill"), .init(id: "00", derece: 8, ikon: "cloud.rain.fill"),
+            .init(id: "01", derece: 7, ikon: "cloud.fill"), .init(id: "02", derece: 6, ikon: "moon.stars.fill")])
+        takvim.liste = [takvim.siradaki!,
+                        Toplanti(baslik: "Tedarikçi görüşmesi", basla: b.addingTimeInterval(7200), bitis: b.addingTimeInterval(9000))]
+        ["#86A873", "#2F4858", "#E8C07D", "#C8553D"].forEach(araclar.renkEkle)
+        claude.okundu = true
+        claude.token = 1_240_000
+        claude.oturumlar = [
+            .init(id: "1", proje: "ornek-ajan", hal: .bekliyor, sonHareket: Date().addingTimeInterval(-130)),
+            .init(id: "2", proje: "centik", hal: .calisiyor, sonHareket: Date()),
+            .init(id: "3", proje: "kimodo", hal: .bitti, sonHareket: Date().addingTimeInterval(-900))]
+        notlar.ekle("Kargo iadesini unutma")
+        notlar.ekle("Akşam lens temizleme bezi al")
+    }
+
+    private var oynatici: Oynatici?
+    private var zamanlayici: Timer?
+
+    func basla() {
+        for o in Oynatici.allCases {
+            DistributedNotificationCenter.default().addObserver(
+                forName: o.bildirim, object: nil, queue: .main
+            ) { [weak self] n in
+                let b = n.userInfo ?? [:]
+                func sayi(_ k: String) -> Double? {
+                    (b[k] as? NSNumber)?.doubleValue ?? (b[k] as? String).flatMap(Double.init)
+                }
+                let ad = b["Name"] as? String ?? ""
+                let kisi = b["Artist"] as? String ?? ""
+                let hal = b["Player State"] as? String ?? ""
+                let kimlik = b["Track ID"] as? String ?? ""
+                let sure = (sayi("Duration") ?? sayi("Total Time")).map { $0 / 1000 }
+                let konum = sayi("Playback Position")
+                Task { @MainActor in
+                    self?.guncelle(o, ad: ad, kisi: kisi, hal: hal, kimlik: kimlik, sure: sure, konum: konum)
+                }
+            }
+        }
+        pilOku()
+        servisleriBaslat()
+        zamanlayici = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.saniyelik() }
+        }
+        ilkParcayiSor()
+    }
+
+    private var kapakParcasi = ""     // kapağı yüklü olan parça
+
+    func guncelle(_ o: Oynatici, ad: String, kisi: String, hal: String,
+                  kimlik: String = "", sure: Double? = nil, konum: Double? = nil) {
+        let caliyorMu = hal.lowercased() == "playing"
+        // Duran bir oynatıcı, o an çalan diğerinin bilgisini ezmesin.
+        if !caliyorMu, caliyor, let aktif = oynatici, aktif != o { return }
+        oynatici = o
+        caliyor = caliyorMu
+        if hal.lowercased() == "stopped" {
+            parca = ""
+            sanatci = ""
+            kapak = nil
+            kapakParcasi = ""
+            sureSn = 0
+        } else if !ad.isEmpty {
+            parca = ad
+            sanatci = kisi
+            if let sure { sureSn = sure }
+            if let konum { konumSn = konum; konumAni = Date() }
+            if anahtar != kapakParcasi {
+                kapak = nil      // önceki şarkının kapağı yeni şarkıda görünmesin
+                if o == .spotify { spotifyKapagi(kimlik) }
+            }
+            ayrintiSor(o)
+        }
+    }
+
+    // MARK: Konum, süre ve kapak
+
+    func konum(_ an: Date) -> Double {
+        let gecen = caliyor ? an.timeIntervalSince(konumAni) : 0
+        return min(max(konumSn + gecen, 0), max(sureSn, 0))
+    }
+
+    func konumaGit(_ oran: Double) {
+        guard let o = oynatici, sureSn > 0 else { return }
+        let sn = Int(sureSn * min(max(oran, 0), 1))
+        konumSn = Double(sn)
+        konumAni = Date()
+        Betik.calistir("tell application \"\(o.rawValue)\" to set player position to \(sn)") { _ in }
+    }
+
+    func yenile() {
+        pilOku()
+        if let o = oynatici, o.acikMi, !parca.isEmpty { ayrintiSor(o) }
+    }
+
+    private func ayrintiSor(_ o: Oynatici) {
+        let gecici = FileManager.default.temporaryDirectory.appendingPathComponent("centik-kapak").path
+        let kod: String
+        switch o {
+        case .spotify:
+            kod = """
+            tell application "Spotify"
+                set p to player position
+                set u to duration of current track
+                set k to artwork url of current track
+            end tell
+            return ((round p) as string) & linefeed & ((round (u / 1000)) as string) & linefeed & k
+            """
+        case .music:
+            kod = """
+            tell application "Music"
+                set p to player position
+                set u to duration of current track
+                set k to ""
+                try
+                    set v to raw data of artwork 1 of current track
+                    set k to "\(gecici)"
+                end try
+            end tell
+            if k is not "" then
+                set f to open for access (POSIX file k) with write permission
+                set eof f to 0
+                write v to f
+                close access f
+            end if
+            return ((round p) as string) & linefeed & ((round u) as string) & linefeed & k
+            """
+        }
+        let istenen = parca
+        Betik.calistir(kod) { [weak self] cikti in
+            guard let self, self.parca == istenen else { return }
+            let satir = cikti.components(separatedBy: "\n")
+            guard satir.count >= 2 else { return }
+            self.konumSn = Double(satir[0]) ?? 0
+            self.konumAni = Date()
+            self.sureSn = Double(satir[1]) ?? 0
+            self.kapakYukle(satir.count > 2 ? satir[2] : "", parca: istenen)
+        }
+    }
+
+    private var anahtar: String { parca + "\n" + sanatci }
+
+    /// İzin gerektirmeyen yol: Spotify'ın herkese açık önizleme servisi.
+    private func spotifyKapagi(_ kimlik: String) {
+        guard let adres = SpotifyKapak.adres(kimlik) else { return }
+        let istenen = anahtar
+        Task { @MainActor in
+            do {
+                var (veri, yanit) = try await URLSession.shared.data(from: adres)
+                if SpotifyKapak.resim(veri) == nil {      // servis geçici olarak yanıt vermemiş olabilir
+                    try await Task.sleep(nanoseconds: 3_000_000_000)
+                    guard self.anahtar == istenen, self.kapak == nil else { return }
+                    (veri, yanit) = try await URLSession.shared.data(from: adres)
+                }
+                guard let resim = SpotifyKapak.resim(veri) else { return Gunluk.yaz("kapak: önizleme yanıtında resim yok, HTTP \((yanit as? HTTPURLResponse)?.statusCode ?? 0)") }
+                let (g, _) = try await URLSession.shared.data(from: resim)
+                if self.anahtar == istenen, self.kapak == nil { self.kapakAta(NSImage(data: g)) }
+            } catch {
+                Gunluk.yaz("kapak: önizleme servisi hatası \((error as NSError).code)")
+            }
+        }
+    }
+
+    private func kapakYukle(_ yer: String, parca istenen: String) {
+        guard !yer.isEmpty, kapakParcasi != anahtar else { return }
+        if yer.hasPrefix("http"), let url = URL(string: yer.replacingOccurrences(of: "http://", with: "https://")) {
+            Task { @MainActor in
+                guard let (veri, _) = try? await URLSession.shared.data(from: url),
+                      self.parca == istenen else { return }
+                self.kapakAta(NSImage(data: veri))
+            }
+        } else if let veri = FileManager.default.contents(atPath: yer) {
+            kapakAta(NSImage(data: veri))
+        }
+    }
+
+    private func kapakAta(_ g: NSImage?) {
+        guard let g else { return }
+        kapak = g
+        kapakParcasi = anahtar
+        if let renk = Self.ortalamaRenk(g) { vurgu = renk }
+    }
+
+    /// Kapağın ortalama rengini siyah üstünde okunacak kadar parlatır.
+    private static func ortalamaRenk(_ g: NSImage) -> Color? {
+        guard let cg = g.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        c.interpolationQuality = .medium
+        c.draw(cg, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        guard let ham = c.data else { return nil }
+        let b = ham.bindMemory(to: UInt8.self, capacity: 4)
+        let n = NSColor(deviceRed: CGFloat(b[0]) / 255, green: CGFloat(b[1]) / 255,
+                        blue: CGFloat(b[2]) / 255, alpha: 1)
+        let doygun = n.saturationComponent < 0.08 ? n.saturationComponent
+                                                  : min(n.saturationComponent * 1.4, 0.75)
+        return Color(hue: Double(n.hueComponent), saturation: Double(doygun),
+                     brightness: Double(max(n.brightnessComponent, 0.85)))
+    }
+
+    // MARK: Raf
+
+    func rafaEkle(_ url: URL) {
+        if !raf.contains(url) { raf.append(url) }
+    }
+
+    private func ilkParcayiSor() {
+        for o in Oynatici.allCases where o.acikMi {
+            let kod = """
+            tell application "\(o.rawValue)"
+                return (player state as string) & linefeed & (name of current track) & linefeed & (artist of current track) & linefeed & (id of current track)
+            end tell
+            """
+            Betik.calistir(kod) { [weak self] cikti in
+                let satir = cikti.components(separatedBy: "\n")
+                guard satir.count >= 3 else { return }
+                self?.guncelle(o, ad: satir[1], kisi: satir[2], hal: satir[0], kimlik: satir.count > 3 ? satir[3] : "")
+            }
+        }
+    }
+
+    func komut(_ k: String) {
+        guard let hedef = oynatici ?? Oynatici.allCases.first(where: { $0.acikMi }) else { return }
+        Betik.calistir("tell application \"\(hedef.rawValue)\" to \(k)") { _ in }
+    }
+
+    func pilOku() {
+        let bilgi = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+        let liste = IOPSCopyPowerSourcesList(bilgi).takeRetainedValue() as [CFTypeRef]
+        for kaynak in liste {
+            guard let d = IOPSGetPowerSourceDescription(bilgi, kaynak)?
+                .takeUnretainedValue() as? [String: Any] else { continue }
+            pil = d["Current Capacity"] as? Int ?? pil
+            let yeni = (d["Power Source State"] as? String) == "AC Power"
+            if pilOkundu, yeni != sarjda {
+                goster(Gosterge(ikon: yeni ? "bolt.fill" : "battery.50", metin: yeni ? "Şarjda" : "Pilde",
+                                ek: "%\(pil)", renk: yeni ? .green : .white), saniye: 2.5)
+            }
+            sarjda = yeni
+            doluyor = d["Is Charging"] as? Bool ?? false
+            let dk = d[doluyor ? "Time to Full Charge" : "Time to Empty"] as? Int ?? 0
+            pilKalan = dk > 0 && (doluyor || !yeni) ? dk : nil
+            pilOkundu = true
+        }
+    }
+}
+
+// MARK: - Saat ve tarih
+
+enum SaatTarih {
+    private static func bicim(_ b: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "tr_TR")
+        f.dateFormat = b
+        return f
+    }
+    private static let saatBicimi = bicim("HH:mm")
+    private static let tarihBicimi = bicim("d MMM, EEE")
+
+    static func saat(_ d: Date) -> String { saatBicimi.string(from: d) }
+    static func tarih(_ d: Date) -> String { tarihBicimi.string(from: d) }
+    static func genislik(_ m: String) -> CGFloat {
+        (m as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)])
+            .width.rounded(.up)
+    }
+}
+
+// MARK: - Spotify kapağı ve günlük
+
+enum SpotifyKapak {
+    /// "spotify:track:KİMLİK" biçiminden önizleme adresi. Yerel dosya ve reklamlarda nil.
+    static func adres(_ kimlik: String) -> URL? {
+        let p = kimlik.components(separatedBy: ":")
+        guard p.count == 3, p[0] == "spotify", ["track", "episode"].contains(p[1]), !p[2].isEmpty,
+              p[2].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return URL(string: "https://open.spotify.com/oembed?url=https://open.spotify.com/\(p[1])/\(p[2])")
+    }
+
+    static func resim(_ json: Data) -> URL? {
+        let s = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any]
+        guard let y = s?["thumbnail_url"] as? String, let u = URL(string: y), u.scheme == "https" else { return nil }
+        return u
+    }
+}
+
+/// Yalnızca hatalar, şarkı adı yazılmaz: ~/Library/Logs/Centik.log
+enum Gunluk {
+    static func yaz(_ m: String) {
+        let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Centik.log")
+        let satir = Data("\(Date().formatted(date: .abbreviated, time: .standard)) \(m)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: yol) {
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: satir)
+            try? h.close()
+        } else {
+            try? satir.write(to: yol)
+        }
+    }
+}
+
+// MARK: - AppleScript
+
+enum Betik {
+    static func calistir(_ kod: String, bitince: @escaping @MainActor (String) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            p.arguments = ["-e", kod]
+            let boru = Pipe()
+            p.standardOutput = boru
+            let hataBorusu = Pipe()
+            p.standardError = hataBorusu
+            do { try p.run() } catch { return }
+            let veri = boru.fileHandleForReading.readDataToEndOfFile()
+            let hata = hataBorusu.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            if p.terminationStatus != 0 {
+                Gunluk.yaz("betik: " + String(decoding: hata, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            let metin = String(decoding: veri, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            Task { @MainActor in bitince(metin) }
+        }
+    }
+}
+
+// MARK: - Görünüm
+
+/// Üst köşeleri ekran kenarına doğru açılan, alt köşeleri yuvarlak çentik şekli.
+struct CentikSekli: Shape {
+    var ust: CGFloat
+    var alt: CGFloat
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(ust, alt) }
+        set { ust = newValue.first; alt = newValue.second }
+    }
+
+    func path(in r: CGRect) -> Path {
+        let sol = r.minX + ust
+        let sag = r.maxX - ust
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY))
+        p.addQuadCurve(to: CGPoint(x: sol, y: r.minY + ust), control: CGPoint(x: sol, y: r.minY))
+        p.addLine(to: CGPoint(x: sol, y: r.maxY - alt))
+        p.addQuadCurve(to: CGPoint(x: sol + alt, y: r.maxY), control: CGPoint(x: sol, y: r.maxY))
+        p.addLine(to: CGPoint(x: sag - alt, y: r.maxY))
+        p.addQuadCurve(to: CGPoint(x: sag, y: r.maxY - alt), control: CGPoint(x: sag, y: r.maxY))
+        p.addLine(to: CGPoint(x: sag, y: r.minY + ust))
+        p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.minY), control: CGPoint(x: sag, y: r.minY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct SesCubuklari: View {
+    var caliyor: Bool
+    var renk: Color
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !caliyor)) { t in
+            let an = t.date.timeIntervalSinceReferenceDate
+            HStack(spacing: 2.5) {
+                ForEach(0..<4, id: \.self) { i in
+                    Capsule()
+                        .fill(renk)
+                        .frame(width: 3, height: yukseklik(i, an))
+                }
+            }
+            .frame(height: 16)
+        }
+    }
+
+    private func yukseklik(_ i: Int, _ an: Double) -> CGFloat {
+        guard caliyor else { return 3 }
+        let hiz = [5.1, 7.3, 6.2, 8.4][i]
+        let dalga = (sin(an * hiz + Double(i) * 1.7) + sin(an * hiz * 0.53)) / 4 + 0.5
+        return 4 + 12 * CGFloat(dalga)
+    }
+}
+
+struct Kapak: View {
+    @ObservedObject var d: Durum
+    var boy: CGFloat
+
+    var body: some View {
+        Group {
+            if let g = d.kapak {
+                Image(nsImage: g).resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Color(white: 0.16)
+                    Image(systemName: "music.note")
+                        .font(.system(size: boy * 0.36, weight: .medium))
+                        .foregroundColor(.white.opacity(0.45))
+                }
+            }
+        }
+        .frame(width: boy, height: boy)
+        .clipShape(RoundedRectangle(cornerRadius: boy * 0.17, style: .continuous))
+    }
+}
+
+/// Yüzde ve yanında küçük pil simgesi. Şarjda yeşil, düşük güçte sarı, azalınca kırmızı.
+struct PilRozeti: View {
+    var yuzde: Int
+    var sarjda: Bool
+    var dusukGuc: Bool
+    static let genislik: CGFloat = 37
+    private static let en: CGFloat = 15.6, boy: CGFloat = 8.4
+
+    private var renk: Color {
+        if sarjda { return .green }
+        if yuzde <= 20 { return Color(red: 1, green: 0.35, blue: 0.32) }
+        return dusukGuc ? .yellow : .white
+    }
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text("\(yuzde)")
+                .font(.system(size: yuzde >= 100 ? 9.5 : 11, weight: .semibold).monospacedDigit())
+                .foregroundColor(renk)
+                .fixedSize()
+            HStack(spacing: 1) {
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(renk.opacity(0.35))
+                    Rectangle().fill(renk).frame(width: Self.en * CGFloat(min(max(yuzde, 0), 100)) / 100)
+                }
+                .frame(width: Self.en, height: Self.boy)
+                .clipShape(RoundedRectangle(cornerRadius: 2.7, style: .continuous))
+                Capsule().fill(renk.opacity(0.6)).frame(width: 1, height: 3)
+            }
+        }
+        .frame(width: Self.genislik, alignment: .trailing)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pil yüzde \(yuzde)" + (sarjda ? ", şarjda" : ""))
+    }
+}
+
+struct CentikGorunumu: View {
+    @ObservedObject var d: Durum
+
+    private var sekil: CentikSekli {
+        d.acik ? CentikSekli(ust: 14, alt: 30) : CentikSekli(ust: 6, alt: 11)
+    }
+
+    private var boyut: CGSize {
+        if d.acik { return d.acikBoyut }
+        return CGSize(width: d.centik.width + d.kanat * 2, height: d.centik.height)
+    }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            sekil.fill(Color.black)
+            if d.acik {
+                acikIcerik.transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .top)))
+            } else {
+                kapaliIcerik.transition(.opacity)
+            }
+        }
+        .frame(width: boyut.width, height: boyut.height)
+        .clipShape(sekil)
+        .contentShape(sekil)
+        .onDrop(of: [UTType.fileURL], isTargeted: $d.hedefte) { gelenler in
+            for g in gelenler {
+                _ = g.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url else { return }
+                    Task { @MainActor in d.rafaEkle(url) }
+                }
+            }
+            return true
+        }
+        .onChange(of: d.hedefte) { _, yeni in d.suruklemeDegisti?(yeni) }
+        .foregroundColor(.white)
+        .animation(.spring(response: Ayar.sure, dampingFraction: 0.8), value: d.acik)
+        .animation(.spring(response: Ayar.sure, dampingFraction: 0.85), value: d.acikBoyut.height)
+        .animation(.easeInOut(duration: 0.3), value: d.canli)
+        .animation(.easeInOut(duration: 0.2), value: d.sekme)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .ignoresSafeArea()
+    }
+
+    // Kapalı: çentiğin solunda ve sağında birer parça
+    private var kapaliIcerik: some View {
+        HStack(spacing: 0) {
+            switch d.canli {
+            case .gosterge:
+                if let g = d.gosterge {
+                    HStack(spacing: 6) {
+                        Image(systemName: g.ikon).foregroundColor(g.renk)
+                        Text(g.metin).lineLimit(1)
+                    }
+                    Spacer(minLength: d.centik.width)
+                    if let o = g.oran {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.22))
+                            Capsule().fill(Color.white).frame(width: 62 * CGFloat(min(max(o, 0), 1)))
+                        }
+                        .frame(width: 62, height: 5)
+                    } else {
+                        Text(g.ek).foregroundColor(g.renk)
+                    }
+                }
+            case .toplanti:
+                Image(systemName: "calendar").foregroundColor(.orange)
+                Spacer()
+                Text(sureYaz(d.toplantiyaKalan ?? 0)).foregroundColor(.orange)
+            case .sayac:
+                Image(systemName: d.sayac.calisiyor ? "timer" : "pause.fill").foregroundColor(.orange)
+                Spacer()
+                Text(sureYaz(d.sayac.kalan(max(d.simdi, Date())))).foregroundColor(.orange)
+            case .indirme:
+                Image(systemName: "arrow.down.circle.fill").foregroundColor(.cyan).padding(.trailing, 6)
+                Text(d.indirmeler.suan?.ad ?? "").lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: d.centik.width)
+                Text("%\(Int((d.indirmeler.suan?.oran ?? 0) * 100))").foregroundColor(.cyan)
+                    .frame(width: 80, alignment: .trailing)
+            case .muzik, .bos:
+                if d.caliyor { Kapak(d: d, boy: 21).padding(.trailing, 7) }
+                Text(d.saatYazi)
+                Spacer(minLength: d.centik.width)
+                Text(d.tarihYazi).fixedSize()
+                PilRozeti(yuzde: d.pil, sarjda: d.sarjda, dusukGuc: d.pilAyar.dusukGuc).padding(.leading, 5)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold).monospacedDigit())
+        .padding(.horizontal, d.canli.kanat == nil ? 12 : 15)
+        .frame(height: d.centik.height)
+    }
+
+    private var acikIcerik: some View {
+        VStack(spacing: 0) {
+            ustSerit.frame(height: max(d.centik.height, 32))
+            Group {
+                switch d.sekme {
+                case .muzik: muzik
+                case .raf: rafGorunumu
+                case .sistem: SistemKapsayici(s: d.sistem, surecler: d.surecler, cihazlar: d.cihazlar, veri: d.veri).onAppear { d.sistem.olc() }
+                case .bugun: BugunSekmesi(takvim: d.takvim, sayac: d.sayac, hava: d.hava)
+                case .not:
+                    HStack(spacing: 12) {
+                        NotSekmesi(notlar: d.notlar) { d.kapatIste?() }
+                        PanoListesi(pano: d.pano).frame(width: 250)
+                    }
+                case .araclar: AraclarSekmesi(a: d.araclar) { d.sekme = .ayna }
+                case .pil:
+                    PilSekmesi(d: d, p: d.pilAyar) {
+                        d.surecler.olcut = .enerji
+                        d.sistem.gorunum = .uygulamalar
+                        d.sekme = .sistem
+                    }
+                case .claude: ClaudeSekmesi(c: d.claude)
+                case .ayna: AynaSekmesi(kamera: d.kamera)
+                }
+            }
+            .frame(maxHeight: .infinity)
+            .padding(.bottom, 18)
+            .padding(.top, 8)
+        }
+        .padding(.horizontal, 30)
+        .frame(width: d.acikBoyut.width, height: d.acikBoyut.height)
+    }
+
+    // Ortası gerçek çentiğin arkasında kaldığı için boş.
+    private var ustSerit: some View {
+        HStack(spacing: 2) {
+            sekmeDugmesi("music.note", "Müzik", .muzik)
+            sekmeDugmesi("calendar", "Bugün", .bugun)
+            sekmeDugmesi("tray.fill", "Dosya rafı", .raf)
+            sekmeDugmesi("square.and.pencil", "Notlar ve pano", .not)
+            sekmeDugmesi("wrench.and.screwdriver.fill", "Araçlar", .araclar)
+            sekmeDugmesi("gauge.with.dots.needle.50percent", "Sistem", .sistem)
+            sekmeDugmesi("sparkles", "Claude oturumları", .claude)
+            Spacer()
+            TimelineView(.everyMinute) { t in
+                Text(t.date, format: .dateTime.hour().minute())
+            }
+            Button { d.sekme = .pil } label: {
+                HStack(spacing: 4) {
+                    Text("%\(d.pil)").foregroundColor(.white.opacity(d.sekme == .pil ? 1 : 0.6))
+                    Image(systemName: d.sarjda ? "bolt.fill" : pilSimgesi)
+                        .foregroundColor(d.sarjda ? .green : (d.pil <= 20 ? .red : .white.opacity(0.6)))
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 22)
+                .background(Capsule().fill(Color.white.opacity(d.sekme == .pil ? 0.16 : 0)))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain).help("Pil ayarları").accessibilityLabel("Pil, yüzde \(d.pil)")
+            Button { NSApp.terminate(nil) } label: {
+                Image(systemName: "power").foregroundColor(.white.opacity(0.4))
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 6)
+            .accessibilityLabel("Çıkış")
+        }
+        .font(.system(size: 12, weight: .medium).monospacedDigit())
+    }
+
+    private var pilSimgesi: String {
+        switch d.pil {
+        case ..<13: return "battery.0"
+        case ..<38: return "battery.25"
+        case ..<63: return "battery.50"
+        case ..<88: return "battery.75"
+        default: return "battery.100"
+        }
+    }
+
+    private func sekmeDugmesi(_ ikon: String, _ ad: String, _ s: Sekme) -> some View {
+        let secili = d.sekme == s || (s == .araclar && d.sekme == .ayna)
+        return Button {
+            d.sekme = s
+        } label: {
+            Image(systemName: ikon)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 28, height: 22)
+                .background(Capsule().fill(Color.white.opacity(secili ? 0.16 : 0)))
+                .foregroundColor(.white.opacity(secili ? 1 : 0.5))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(ad)
+        .help(ad)
+    }
+
+    private var muzik: some View {
+        HStack(spacing: 20) {
+            Kapak(d: d, boy: 108)
+                .background(
+                    Circle().fill(d.vurgu).blur(radius: 34).opacity(d.caliyor ? 0.5 : 0.15)
+                )
+                .scaleEffect(d.caliyor ? 1 : 0.94)
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(d.parca.isEmpty ? "Çalan bir şey yok" : d.parca)
+                            .font(.system(size: 16, weight: .semibold))
+                        Text(d.parca.isEmpty ? "Spotify veya Apple Music'te bir şey aç" : d.sanatci)
+                            .font(.system(size: 13))
+                            .foregroundColor(.white.opacity(0.6))
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 10)
+                    SesCubuklari(caliyor: d.caliyor, renk: d.vurgu)
+                }
+                ilerleme
+                HStack(spacing: 26) {
+                    dugme("backward.fill", 17, "Önceki") { d.komut("previous track") }
+                    dugme(d.caliyor ? "pause.fill" : "play.fill", 24, "Oynat veya duraklat") {
+                        d.komut("playpause")
+                    }
+                    dugme("forward.fill", 17, "Sonraki") { d.komut("next track") }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var ilerleme: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { t in
+            let k = d.konum(t.date)
+            HStack(spacing: 8) {
+                Text(saat(k))
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.18))
+                        Capsule().fill(d.vurgu)
+                            .frame(width: d.sureSn > 0 ? g.size.width * CGFloat(k / d.sureSn) : 0)
+                    }
+                    .frame(height: 5)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { yer in
+                        d.konumaGit(Double(yer.x / max(g.size.width, 1)))
+                    }
+                }
+                .frame(height: 14)
+                Text(saat(d.sureSn))
+            }
+            .font(.system(size: 11).monospacedDigit())
+            .foregroundColor(.white.opacity(0.55))
+        }
+    }
+
+    private func saat(_ sn: Double) -> String {
+        let t = Int(sn)
+        return String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    private var rafGorunumu: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(d.hedefte ? 0.14 : 0.06))
+            if d.raf.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "tray.and.arrow.down.fill").font(.system(size: 22))
+                    Text("Dosyaları buraya bırak").font(.system(size: 13))
+                }
+                .foregroundColor(.white.opacity(0.6))
+            } else {
+                HStack(spacing: 0) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(d.raf, id: \.self) { rafOgesi($0) }
+                        }
+                        .padding(.horizontal, 12)
+                    }
+                    VStack(spacing: 8) {
+                        Hap(ad: "AirDrop", dolu: true) { d.airDrop() }
+                        Hap(ad: "Temizle") { d.raf.removeAll() }
+                    }
+                    .padding(.horizontal, 14)
+                }
+            }
+        }
+    }
+
+    private func rafOgesi(_ url: URL) -> some View {
+        VStack(spacing: 4) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable()
+                .frame(width: 52, height: 52)
+            Text(url.lastPathComponent)
+                .font(.system(size: 11))
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .frame(width: 78)
+        .contentShape(Rectangle())
+        .onDrag { NSItemProvider(object: url as NSURL) }
+        .onTapGesture(count: 2) { NSWorkspace.shared.open(url) }
+    }
+
+    private func dugme(_ ikon: String, _ boy: CGFloat, _ ad: String,
+                       _ eylem: @escaping () -> Void) -> some View {
+        Button(action: eylem) {
+            Image(systemName: ikon)
+                .font(.system(size: boy))
+                .frame(width: 34, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(ad)
+    }
+}
+
+// MARK: - Pencere
+
+final class CentikPaneli: NSPanel {
+    // Not yazabilmek için klavyeyi alabilmeli.
+    override var canBecomeKey: Bool { true }
+    // Sistem pencereyi menü çubuğunun altına itmesin.
+    override func constrainFrameRect(_ r: NSRect, to screen: NSScreen?) -> NSRect { r }
+}
+
+final class IlkTiklamaHost: NSHostingView<CentikGorunumu> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+final class FareAlani: NSView {
+    var degisti: (() -> Void)?
+    private var alan: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let alan { removeTrackingArea(alan) }
+        let yeni = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+            owner: self, userInfo: nil)
+        addTrackingArea(yeni)
+        alan = yeni
+    }
+
+    override func mouseEntered(with event: NSEvent) { degisti?() }
+    override func mouseExited(with event: NSEvent) { degisti?() }
+}
+
+// MARK: - Uygulama
+
+@MainActor
+final class Uygulama: NSObject, NSApplicationDelegate {
+    let durum = Durum()
+    private(set) var panel: CentikPaneli!
+    var fareKonumu: () -> NSPoint = { NSEvent.mouseLocation }
+    private var kapatma: DispatchWorkItem?
+    private var izleme: AnyCancellable?
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        panel = CentikPaneli(contentRect: .zero,
+                             styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: false)
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.hidesOnDeactivate = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+
+        let alan = FareAlani()
+        let host = IlkTiklamaHost(rootView: CentikGorunumu(d: durum))
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        host.frame = alan.bounds
+        alan.addSubview(host)
+        alan.degisti = { [weak self] in self?.fareyiDegerlendir() }
+        panel.contentView = alan
+        durum.klavyeIste = { [weak self] in 
+            self?.panel.makeKey()
+            self?.durum.notlar.odakIste += 1
+        }
+        durum.kapatIste = { [weak self] in self?.kapat() }
+        // Kapalı içerik değişince pencere ona göre genişler veya daralır.
+        izleme = durum.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+            self?.pencereyiAyarla()
+        }
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: panel, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.fareyiDegerlendir() } }
+        durum.suruklemeDegisti = { [weak self] uzerinde in self?.surukleme(uzerinde) }
+
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(ekranDegisti),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+
+        ekranDegisti()
+        panel.orderFrontRegardless()
+        durum.basla()
+        let arg = CommandLine.arguments
+        if let i = arg.firstIndex(of: "--canli"), arg.count > i + 1 {
+            setvbuf(stdout, nil, _IONBF, 0)
+            Task { await CanliTest.calistir(self, arg[i + 1]) }
+        }
+    }
+
+    var ekran: NSScreen? {
+        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main
+    }
+
+    func cerceve(acik: Bool) -> NSRect {
+        guard let e = ekran else { return .zero }
+        let b = acik ? durum.acikBoyut
+                     : CGSize(width: durum.centik.width + durum.kanat * 2, height: durum.centik.height)
+        return NSRect(x: (e.frame.midX - b.width / 2).rounded(), y: e.frame.maxY - b.height,
+                      width: b.width, height: b.height)
+    }
+
+    @objc private func ekranDegisti() {
+        guard let e = ekran else { return }
+        if e.safeAreaInsets.top > 0,
+           let sol = e.auxiliaryTopLeftArea, let sag = e.auxiliaryTopRightArea {
+            durum.centik = CGSize(width: (e.frame.width - sol.width - sag.width).rounded(.up),
+                                  height: e.safeAreaInsets.top.rounded(.up))
+        }
+        panel.setFrame(cerceve(acik: durum.acik), display: true)
+    }
+
+    func fareyiDegerlendir() {
+        let icinde = cerceve(acik: durum.acik)
+            .insetBy(dx: -1, dy: -1)
+            .contains(fareKonumu())
+        guard icinde != durum.acik else { return }
+        if !icinde, (panel.isKeyWindow && !durum.notlar.taslak.isEmpty) || durum.hedefte { return }   // not yazılıyor veya dosya sürükleniyor
+        if icinde { ac() } else { kapat() }
+    }
+
+    private func surukleme(_ uzerinde: Bool) {
+        if uzerinde {
+            durum.sekme = .raf
+            if !durum.acik { ac() }
+        } else {
+            // Pencere büyürken hedef bir an kaybolabiliyor, o yüzden biraz bekle.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                guard let self, !self.durum.hedefte else { return }
+                self.fareyiDegerlendir()
+            }
+        }
+    }
+
+    private func ac() {
+        durum.acik = true
+        pencereyiAyarla()
+        durum.yenile()
+    }
+
+    private func kapat() {
+        durum.acik = false
+        if durum.sekme == .ayna { durum.sekme = .araclar }   // kamera kendiliğinden açılmasın
+        if panel.isKeyWindow {
+            // Klavyeyi önceki uygulamaya geri ver.
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
+        pencereyiAyarla()
+    }
+
+    /// Büyürken hemen, küçülürken animasyon bittikten sonra.
+    private func pencereyiAyarla() {
+        let hedef = cerceve(acik: durum.acik)
+        if hedef.width >= panel.frame.width, hedef.height >= panel.frame.height {
+            kapatma?.cancel()
+            kapatma = nil
+            if hedef != panel.frame { panel.setFrame(hedef, display: true) }
+        } else if kapatma == nil {
+            let sonra = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.kapatma = nil
+                self.panel.setFrame(self.cerceve(acik: self.durum.acik), display: true)
+            }
+            kapatma = sonra
+            DispatchQueue.main.asyncAfter(deadline: .now() + Ayar.sure + 0.15, execute: sonra)
+        }
+    }
+}
+
+@main
+@MainActor
+enum Baslat {
+    static let temsilci = Uygulama()
+
+    static func main() {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        let arg = CommandLine.arguments
+        if let i = arg.firstIndex(of: "--test"), arg.count > i + 1 { exit(Test.calistir(arg[i + 1])) }
+        app.delegate = temsilci
+        app.run()
+    }
+}
