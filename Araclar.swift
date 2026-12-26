@@ -90,23 +90,31 @@ final class Araclar: ObservableObject {
     // MARK: Screen
 
     func ekranAlintisi() {
+        guard ekranIzniVar() else { return }
         paneliKapat?()
-        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { [weak self] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) {
             _ = komutCiktisi("/usr/sbin/screencapture", ["-ic"])
-            Task { @MainActor in self?.ekranIzniYoksaSoyle() }
         }
     }
 
-    /// Without Screen Recording access macOS returns only the wallpaper, which looks like a broken tool.
-    @discardableResult
-    func ekranIzniYoksaSoyle() -> Bool {
-        guard !CGPreflightScreenCaptureAccess() else { return false }
-        goster?(Gosterge(ikon: "rectangle.dashed", metin: L("Ekran kaydı", "Screen access"), ek: L("İzin yok", "No access"), renk: .red), 4)
+    private var ekranIzniSoruldu = false
+
+    /// Without Screen Recording access macOS returns only the wallpaper, so ask before the selection starts.
+    /// A new permission can stay invisible to a running app, so the second try goes ahead anyway.
+    private func ekranIzniVar() -> Bool {
+        if ekranIzniSoruldu || CGPreflightScreenCaptureAccess() { return true }
+        ekranIzniSoruldu = true
+        izinYok()
         CGRequestScreenCaptureAccess()
-        return true
+        return false
+    }
+
+    private func izinYok() {
+        goster?(Gosterge(ikon: "rectangle.dashed", metin: L("Ekran kaydı", "Screen access"), ek: L("İzin yok", "No access"), renk: .red), 4)
     }
 
     func metinAl() {
+        guard ekranIzniVar() else { return }
         paneliKapat?()
         let dosya = FileManager.default.temporaryDirectory.appendingPathComponent("centik-\(UUID().uuidString).png")
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { [weak self] in
@@ -115,7 +123,7 @@ final class Araclar: ObservableObject {
             guard let g = NSImage(contentsOf: dosya)?.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
             let metin = Self.metin(g)
             Task { @MainActor in
-                if metin.isEmpty, self?.ekranIzniYoksaSoyle() == true { return }
+                if metin.isEmpty, !CGPreflightScreenCaptureAccess() { self?.izinYok(); return }
                 if metin.isEmpty {
                     self?.goster?(Gosterge(ikon: "text.viewfinder", metin: L("Metin", "Text"), ek: L("Yok", "None"), renk: .orange), 2.5)
                 } else {
@@ -228,6 +236,8 @@ struct AraclarSekmesi: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(ad)
+        .accessibilityAddTraits(acik ? .isSelected : [])
     }
 
     private var renk: some View {
@@ -337,7 +347,7 @@ struct SistemKapsayici: View {
         let l = surecler.sirali
         let tavan = surecler.olcut == .bellek ? Sistem.ramToplam : max(l.first.map(surecler.olcut.deger) ?? 1, 0.0001)
         return VStack(spacing: 8) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 ForEach(Olcut.allCases, id: \.self) { o in
                     Hap(ad: o.ad, dolu: surecler.olcut == o) {
                         surecler.olcut = o
@@ -385,10 +395,11 @@ struct SistemKapsayici: View {
                     Text(surecler.onay == u.id ? L("Emin misin?", "Are you sure?") : L("Kapat", "Quit"))
                         .font(.system(size: 11, weight: .medium))
                         .frame(width: 82, height: 24)
-                        .background(Capsule().fill(surecler.onay == u.id ? Color.red : Stil.dugme))
+                        .background(Capsule().fill(surecler.onay == u.id ? Stil.uyari : Stil.dugme))
                         .contentShape(Capsule())
                 }
-                .buttonStyle(.plain).accessibilityLabel(L("\(u.ad) uygulamasını kapat", "Quit \(u.ad)"))
+                .buttonStyle(.plain).accessibilityLabel(surecler.onay == u.id ? L("\(u.ad) kapatılsın, onayla", "Confirm quitting \(u.ad)")
+                                                                       : L("\(u.ad) uygulamasını kapat", "Quit \(u.ad)"))
             } else {
                 Text(L("Sistem", "System")).font(.system(size: 11)).foregroundColor(Stil.soluk).frame(width: 82)
             }

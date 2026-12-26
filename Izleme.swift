@@ -458,6 +458,7 @@ final class Cihazlar: ObservableObject {
     }
 
     func oku(_ bitince: (([Cihaz]) -> Void)? = nil) {
+        guard !Ornek.acik else { return }
         bleIzni = BlePil.izin
         ble.degisti = { [weak self] in self?.birlestir() }
         if bleIzni == .allowedAlways { ble.oku() }
@@ -587,6 +588,7 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
     @Published private(set) var yer: Yer
     @Published private(set) var izin = CLAuthorizationStatus.notDetermined
     private let konum = CLLocationManager()
+    @Published private(set) var alindi: Date?       // when the shown data arrived
     private var son = Date.distantPast
     private var soruldu = false
 
@@ -602,12 +604,12 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
 
     /// Called when the Today tab opens. Location access is first requested here.
     func yenile(izinSor: Bool = false) {
-        if izin == .notDetermined, izinSor, !soruldu {
+        if izin == .notDetermined, izinSor, !soruldu, !Ornek.acik {
             soruldu = true
             NSApp.activate(ignoringOtherApps: true)
             konum.requestWhenInUseAuthorization()
         }
-        guard Date().timeIntervalSince(son) > (durum == nil ? 60 : 1800) else { return }
+        guard !Ornek.acik, Date().timeIntervalSince(son) > (hata ? 90 : durum == nil ? 60 : 1800) else { return }
         son = Date()
         if izinli { konum.requestLocation() }
         cek()
@@ -626,12 +628,12 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
 
     private func cek() {
         let y = yer
-        hata = false
+        if durum == nil { hata = false }       // keep the "old data" note until fresh data arrives
         Task { @MainActor in
             do {
                 let (v, _) = try await URLSession.shared.data(from: y.havaAdresi)
                 guard y == self.yer else { return }        // the place changed in the meantime
-                if let d = HavaDurumu.coz(v) { self.durum = d } else { self.hata = true; Gunluk.yaz("hava: yanıt okunamadı") }
+                if let d = HavaDurumu.coz(v) { self.durum = d; self.alindi = Date(); self.hata = false } else { self.hata = true; Gunluk.yaz("hava: yanıt okunamadı") }
             } catch { self.hata = true; Gunluk.yaz("hava: bağlantı hatası \((error as NSError).code)") }
         }
     }
@@ -651,6 +653,7 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
                 let yeni = Yer(ad: ad ?? L("Konumun", "Your location"), enlem: Yer.yuvarla(k.coordinate.latitude), boylam: Yer.yuvarla(k.coordinate.longitude))
                 guard yeni != self.yer else { return }
                 self.yer = yeni
+                self.durum = nil        // never show the old city's weather under the new name
                 UserDefaults.standard.set(try? JSONEncoder().encode(yeni), forKey: "yer")
                 self.cek()
             }
@@ -662,6 +665,7 @@ final class Hava: NSObject, ObservableObject, @preconcurrency CLLocationManagerD
     }
 
     func ornekYer() { yer = .varsayilan }
+    func ornekEski(_ v: Bool) { hata = v; alindi = Date().addingTimeInterval(-3600) }
 }
 
 // MARK: - Claude sessions
@@ -733,7 +737,7 @@ final class ClaudeIzleyici: ObservableObject {
     }
 
     func oku(_ kok: URL = ClaudeIzleyici.kok) {
-        guard !mesgul else { return }
+        guard !Ornek.acik, !mesgul else { return }
         mesgul = true
         let tokenDa = sayi % 12 == 0
         sayi += 1

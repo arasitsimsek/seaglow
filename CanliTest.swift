@@ -94,16 +94,40 @@ enum CanliTest {
         bak("Sağ ok nota gider", tus(124, "") && d.sekme == .not)
         await bekle(0.6)
         bak("Klavyeyle gelince not alanı odaklanır", p.firstResponder is NSTextView)
+        bak("Boş not alanı okları tutmaz", tus(124, "") && d.sekme == .araclar)
         bak("⌘, ayarları açar", tus(43, ",", .command) && d.sekme == .ayarlar)
         await bekle(0.5)
         d.ayarlar.kaydediyor = true
         bak("Kayıtta geçersiz tuş uyarır", tus(8, "c", .command) && d.ayarlar.kaydediyor && !d.ayarlar.kisayolUyarisi.isEmpty)
-        bak("Kayıttan vazgeçilir", tus(53, "") && !d.ayarlar.kaydediyor && d.acik)
+        bak("Kayıttan vazgeçilir", tus(53, "") && !d.ayarlar.kaydediyor && d.acik && d.ayarlar.kisayolUyarisi.isEmpty)
+        bak("macOS kısayolu ayırt edilir", !Kisayol.varsayilan.sistemKullaniyor)
         await bekle(0.3)
         cek(p, klasor + "/canli-ayarlar.png")
         bak("Esc kapatır", tus(53, "") && !d.acik)
         await bekle(1)
         bak("Klavye önceki uygulamaya döner", !p.isKeyWindow)
+        u.kisayolBasildi()
+        await bekle(0.8)
+        u.fareKonumu = { iceri }
+        _ = tus(53, "")
+        await bekle(1.2)
+        u.fareyiDegerlendir()
+        await bekle(0.5)
+        bak("Esc sonrası fare üstündeyken geri açılmaz", !d.acik)
+        u.fareKonumu = { disari }
+        await bekle(0.5)
+        u.fareKonumu = { iceri }
+        u.fareyiDegerlendir()
+        await bekle(0.8)
+        bak("Fare çıkıp gelince yine açılır", d.acik && !p.isKeyWindow && !d.klavyede)
+        u.kisayolBasildi()
+        await bekle(0.4)
+        bak("Fareyle açıkken kısayol klavyeyi alır", d.acik && p.isKeyWindow && d.klavyede)
+        u.kisayolBasildi()
+        await bekle(0.8)
+        bak("İkinci basış kapatır", !d.acik && !d.klavyede)
+        u.fareKonumu = { disari }
+        await bekle(0.6)
         let uz = d.ayarlar.uzerindeAc
         d.ayarlar.uzerindeAc = false
         u.fareKonumu = { iceri }

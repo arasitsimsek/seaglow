@@ -84,6 +84,7 @@ final class PilAyar: ObservableObject {
     }
 
     func yenile() {
+        guard !Ornek.acik else { return }
         dusukGuc = ProcessInfo.processInfo.isLowPowerModeEnabled
         hata = ""
         islem { _ in true }
@@ -170,7 +171,7 @@ struct PilSekmesi: View {
                         Text(p.hata).font(.system(size: 11)).foregroundColor(.orange)
                     }
                     if p.destekli {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             ForEach(p.secenekler, id: \.self) { n in
                                 Button { p.sinirSec(n) } label: {
                                     let secili = p.sinirAcik ? p.sinir == n : n == 100
@@ -181,6 +182,8 @@ struct PilSekmesi: View {
                                         .contentShape(Capsule())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(L("Şarj sınırı yüzde \(n)", "Charge limit \(n) percent"))
+                                .accessibilityAddTraits((p.sinirAcik ? p.sinir == n : n == 100) ? .isSelected : [])
                             }
                         }
                         Spacer(minLength: 0)

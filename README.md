@@ -23,7 +23,7 @@ The screenshots use sample data.
 - **Device batteries:** connected Bluetooth devices, with separate left, right and case levels for Galaxy Buds.
 - **Data counter:** start, pause and reset. Handy on a limited mobile plan.
 - **Battery:** charge limit, one-time charge to 100%, Low Power Mode.
-- **Keyboard:** Control-Option-N opens and closes the panel from anywhere. Command-1 to Command-7 or the arrow keys switch tabs, Command-comma opens settings, Escape closes.
+- **Keyboard:** Control-Option-N opens and closes the panel from anywhere. When the panel is already open under the pointer, it gives the panel the keyboard. Command-1 to Command-7 or the arrow keys switch tabs, Space plays or pauses on the Music tab, Command-comma opens settings, Escape closes.
 - **Settings:** open at login, your own shortcut, open on hover or click, indicators, sounds, Claude tab.
 - **Claude Code sessions:** status and token count from local records.
 

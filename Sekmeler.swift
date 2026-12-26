@@ -69,7 +69,8 @@ struct BugunSekmesi: View {
                     .buttonStyle(.plain)
                     .help(hava.izinli ? L("Bilgisayarının konumu", "Your Mac's location") : L("Konum izni yok, son bilinen yer gösteriliyor. Açmak için tıkla.", "No location access, showing the last known place. Click to turn on."))
                 }
-                Text(L("\(HavaDurumu.ad(h.kod)), hissedilen \(h.hissedilen)°", "\(HavaDurumu.ad(h.kod)), feels like \(h.hissedilen)°")).font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
+                Text(hava.hata ? L("Yenilenemedi, \(hava.alindi.map(SaatTarih.saat) ?? "eski") verisi", "Not updated since \(hava.alindi.map(SaatTarih.saat) ?? "earlier")")
+                     : L("\(HavaDurumu.ad(h.kod)), hissedilen \(h.hissedilen)°", "\(HavaDurumu.ad(h.kod)), feels like \(h.hissedilen)°")).font(.system(size: 11)).foregroundColor(hava.hata ? .orange : soluk).lineLimit(1)
                 Spacer(minLength: 0)
                 HStack(spacing: 0) {
                     ForEach(h.saatler) { s in
@@ -91,14 +92,17 @@ struct BugunSekmesi: View {
         }
     }
 
+    /// The card has room for three lines above the Join button.
+    private var sigan: Int { !takvim.tumGun.isEmpty && takvim.siradaki?.baglanti != nil ? 2 : 3 }
+
     @ViewBuilder private var toplanti: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(L("Sıradaki 24 saat", "Next 24 hours")).font(.system(size: 11)).foregroundColor(soluk)
             if let t = takvim.tumGun.first {
-                Text(L("Tüm gün: \(t)", "All day: \(t)")).font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
+                Text(L("Tüm gün: \(t)", "All day: \(t)") + (takvim.tumGun.count > 1 ? " +\(takvim.tumGun.count - 1)" : "")).font(.system(size: 11)).foregroundColor(soluk).lineLimit(1)
             }
             if !takvim.liste.isEmpty {
-                ForEach(Array(takvim.liste.enumerated()), id: \.offset) { i, t in
+                ForEach(Array(takvim.liste.prefix(sigan).enumerated()), id: \.offset) { i, t in
                     HStack(spacing: 7) {
                         Text((Calendar.current.isDateInToday(t.basla) || t.basla < Date() ? "" : L("Yarın ", "Tomorrow ")) + SaatTarih.saat(t.basla))
                             .font(.system(size: 12, weight: .semibold).monospacedDigit())
@@ -158,14 +162,14 @@ struct PanoListesi: View {
                         Text(pano.temizleOnay ? L("Emin misin?", "Are you sure?") : L("Temizle", "Clear")).font(.system(size: 11))
                             .foregroundColor(pano.temizleOnay ? .white : soluk)
                             .padding(.horizontal, 8).frame(height: 24)
-                            .background(Capsule().fill(pano.temizleOnay ? Color.red : Color.clear))
+                            .background(Capsule().fill(pano.temizleOnay ? Stil.uyari : Color.clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
             ScrollView {
-                VStack(spacing: 5) { ForEach(pano.ogeler) { oge($0) } }
+                VStack(spacing: 6) { ForEach(pano.ogeler) { oge($0) } }
             }
         }
         .padding(11)

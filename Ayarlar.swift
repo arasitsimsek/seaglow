@@ -19,6 +19,7 @@ enum Stil {
     static var dugme: Color { .white.opacity(kontrast ? 0.28 : 0.14) }      // buttons, selected tab
     static var iz: Color { .white.opacity(kontrast ? 0.38 : 0.18) }         // empty part of a bar
     static var cizgi: Color { .white.opacity(kontrast ? 0.45 : 0) }         // card border
+    static let uyari = Color(red: 0.80, green: 0.17, blue: 0.16)            // confirm buttons, white text reads at 5:1
     static let etkin = Color(red: 0.95, green: 0.85, blue: 0.64)            // anything that is switched on
 }
 
@@ -28,6 +29,9 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: kose, style: .continuous).strokeBorder(Stil.cizgi)))
     }
 }
+
+/// Test renders use fixed data: no real devices, sessions, weather or battery in the pictures.
+enum Ornek { static var acik = false }
 
 // MARK: - Privacy permissions
 
@@ -66,7 +70,7 @@ struct Kisayol: Equatable {
             .filter { degistirici & UInt32($0.0) != 0 }.map(\.1).joined() + tus
     }
 
-    /// Needs two modifiers, one of them Control or Command. A shortcut like Command-C would break copying everywhere.
+    /// Needs Control plus another modifier. Combinations without Control mostly belong to other apps.
     init?(_ e: NSEvent) {
         let b = e.modifierFlags
         var d = 0, n = 0
@@ -74,12 +78,23 @@ struct Kisayol: Equatable {
             d |= c
             n += 1
         }
-        guard n >= 2, d & (controlKey | cmdKey) != 0, let t = Self.tusAdi(e) else { return nil }
+        guard n >= 2, d & controlKey != 0, let t = Self.tusAdi(e) else { return nil }
         self.init(kod: UInt32(e.keyCode), degistirici: UInt32(d), tus: t)
     }
 
     init(kod: UInt32, degistirici: UInt32, tus: String) {
         (self.kod, self.degistirici, self.tus) = (kod, degistirici, tus)
+    }
+
+    /// True when macOS itself uses the combination, for example for Mission Control or input sources.
+    var sistemKullaniyor: Bool {
+        var l: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&l) == noErr, let a = l?.takeRetainedValue() as? [[String: Any]] else { return false }
+        return a.contains {
+            $0[kHISymbolicHotKeyEnabled as String] as? Bool == true
+                && $0[kHISymbolicHotKeyCode as String] as? Int == Int(kod)
+                && $0[kHISymbolicHotKeyModifiers as String] as? Int == Int(degistirici)
+        }
     }
 
     private static func tusAdi(_ e: NSEvent) -> String? {
@@ -92,7 +107,7 @@ struct Kisayol: Equatable {
         case kVK_UpArrow: return "↑"
         case kVK_DownArrow: return "↓"
         default:
-            guard let k = e.characters(byApplyingModifiers: []), let u = k.unicodeScalars.first, u.value > 32, u.value < 0xF700 else { return nil }
+            guard let k = e.characters(byApplyingModifiers: []), let u = k.unicodeScalars.first, u.value > 32, u.value != 127, u.value < 0xF700 else { return nil }
             return k.uppercased(with: Dil.yerel)
         }
     }
@@ -136,6 +151,7 @@ final class Ayarlar: ObservableObject {
     @Published var kaydediyor = false { didSet { if kaydediyor != oldValue { kayitDegisti?(kaydediyor) } } }
     @Published var kisayolUyarisi = ""
     @Published private(set) var giris = SMAppService.Status.notRegistered
+    @Published private(set) var girisHatasi = false
     /// Registers the shortcut and says whether macOS accepted it.
     var kisayolAta: ((Kisayol?) -> Bool)?
     var kayitDegisti: ((Bool) -> Void)?
@@ -162,6 +178,10 @@ final class Ayarlar: ObservableObject {
     private func yaz(_ k: String, _ v: Any) { if kalici { UserDefaults.standard.set(v, forKey: k) } }
 
     func kisayolDegistir(_ k: Kisayol?) {
+        if k?.sistemKullaniyor == true {
+            kisayolUyarisi = L("Bunu macOS kullanıyor", "Used by macOS")
+            return
+        }
         guard kisayolAta?(k) ?? true else {
             _ = kisayolAta?(kisayol)
             kisayolUyarisi = L("Bu kısayol kullanımda", "Already in use")
@@ -181,13 +201,15 @@ final class Ayarlar: ObservableObject {
     @discardableResult
     func girisDegistir() -> Bool {
         let s = SMAppService.mainApp
+        girisHatasi = false
         do {
             if s.status == .enabled { try s.unregister() } else { try s.register() }
         } catch {
+            girisHatasi = true
             Gunluk.yaz("giriş öğesi: \((error as NSError).code)")
         }
         girisOku()
-        if giris == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+        if giris == .requiresApproval { girisHatasi = false; SMAppService.openSystemSettingsLoginItems() }
         return giris == .enabled
     }
 }
@@ -199,7 +221,8 @@ struct AyarlarSekmesi: View {
         HStack(spacing: Stil.bosluk) {
             VStack(spacing: Stil.bosluk) {
                 satir("power", L("Mac açılınca başlat", "Open at login"),
-                      a.giris == .requiresApproval ? L("Sistem Ayarları'nda onay bekliyor", "Waiting for approval in System Settings") : nil,
+                      a.giris == .requiresApproval ? L("Sistem Ayarları'nda onay bekliyor", "Waiting for approval in System Settings")
+                          : a.girisHatasi ? L("macOS kabul etmedi", "macOS refused") : nil,
                       a.giris == .enabled) { a.girisDegistir() }
                 kisayolSatiri
                 satir("cursorarrow.motionlines", L("Üstüne gelince aç", "Open on hover"),

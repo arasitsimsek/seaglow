@@ -132,7 +132,8 @@ enum Test {
                              characters: h, charactersIgnoringModifiers: h, isARepeat: false, keyCode: k)!
         }
         bak("Kısayol yazımı", Kisayol(tus(49, " ", [.control, .option]))?.yazi == "⌃⌥Boşluk" && Kisayol.varsayilan.yazi == "⌃⌥N")
-        bak("Tek değiştiricili kısayol reddi", Kisayol(tus(8, "c", .command)) == nil && Kisayol(tus(8, "c", [.option, .shift])) == nil)
+        bak("Uygunsuz kısayol reddi", Kisayol(tus(8, "c", .command)) == nil && Kisayol(tus(8, "c", [.command, .shift])) == nil && Kisayol(tus(51, "\u{7F}", [.control, .option])) == nil)
+        bak("Dar yerde AM/PM düşer", SaatTarih.sigdir("12:44\u{202F}PM", yer: 40) == "12:44" && SaatTarih.sigdir("12:44\u{202F}PM", yer: 200) == "12:44\u{202F}PM")
         bak("İzin hatası tanınır", Otomasyon.reddedildiMi("execution error: Not authorized to send Apple events to Spotify. (-1743)")
             && !Otomasyon.reddedildiMi("error (-1728)") && Otomasyon.hedef("tell application \"Spotify\" to playpause") == "Spotify")
         let ay = Ayarlar(kalici: false)
@@ -155,6 +156,8 @@ enum Test {
             Dil.turkce = dil
             try? FileManager.default.createDirectory(atPath: yer, withIntermediateDirectories: true)
             let d = Durum(kaliciNot: false)
+            Ornek.acik = true
+            d.centik = CGSize(width: 208, height: 38)       // the real notch of the 13 inch Air
             d.ornekDoldur()
             for (ad, kur) in ekranlar {
                 kur(d)
@@ -168,16 +171,28 @@ enum Test {
     private static let ekranlar: [(String, @MainActor (Durum) -> Void)] = [
         ("1-muzik", { $0.acik = true; $0.sekme = .muzik }),
         ("2-bugun", { $0.sekme = .bugun }),
-        ("3-raf", { $0.sekme = .raf }),
+        ("26-bugun-dolu", { d in
+            d.takvim.tumGun = [L("Resmi tatil", "Public holiday"), "x"]
+            d.takvim.liste.append(d.takvim.liste[1])
+            d.hava.ornekEski(true)
+        }),
+        ("27-gosterge-acik", { d in
+            d.hava.ornekEski(false)
+            d.takvim.tumGun = []
+            d.takvim.liste.removeLast()
+            d.gosterge = Gosterge(ikon: "text.viewfinder", metin: L("Metin", "Text"), ek: L("Kopyalandı", "Copied"), renk: .green)
+        }),
+        ("3-raf", { $0.gosterge = nil; $0.sekme = .raf }),
         ("5-not", { $0.sekme = .not }),
-        ("20-uzun-not", { $0.notlar.okunan = L("Toplantıda konuşulacaklar: bahar koleksiyonunun teslim tarihleri, yeni tedarikçinin fiyat teklifi ve numune onayları. Ardından depo kapasitesini ve şubat ayı planını gözden geçir.", "To discuss in the meeting: delivery dates for the spring range, the quote from the new supplier and sample approvals. Then go over warehouse capacity and the plan for February.") }),
+        ("28-onaylar", { $0.notlar.sil(1); $0.pano.temizleOnay = true; $0.cikisOnay = true }),
+        ("20-uzun-not", { $0.notlar.geriAl(); $0.pano.temizleOnay = false; $0.cikisOnay = false;  $0.notlar.okunan = L("Toplantıda konuşulacaklar: bahar koleksiyonunun teslim tarihleri, yeni tedarikçinin fiyat teklifi ve numune onayları. Ardından depo kapasitesini ve şubat ayı planını gözden geçir.", "To discuss in the meeting: delivery dates for the spring range, the quote from the new supplier and sample approvals. Then go over warehouse capacity and the plan for February.") }),
         ("21-ayarlar", { $0.notlar.okunan = nil; $0.sekme = .ayarlar }),
         ("22-kisayol-kaydi", { $0.ayarlar.kaydediyor = true; $0.ayarlar.uzerindeAc = false }),
         ("11-araclar", { $0.ayarlar.kaydediyor = false; $0.ayarlar.uzerindeAc = true; $0.sekme = .araclar }),
         ("12-uygulamalar", { d in
             let gb = 1_073_741_824.0
             d.surecler.liste = [
-                Uygulama_(id: "a", ad: "kimodo_gen", pidler: [], yol: "/bin/ls", bellek: 14.6 * gb, cpu: 98, gecen: 760, paket: false),
+                Uygulama_(id: "a", ad: L("video-isleme", "video-render"), pidler: [], yol: "/bin/ls", bellek: 14.6 * gb, cpu: 98, gecen: 760, paket: false),
                 Uygulama_(id: "/System/Applications/Calendar.app", ad: L("Takvim", "Calendar"), pidler: [], yol: "", bellek: 0.4 * gb, cpu: 1, gecen: 9000, paket: true)]
             d.surecler.olcut = .bellek
             d.surecler.hazir = true
@@ -185,11 +200,18 @@ enum Test {
             d.sistem.gorunum = .uygulamalar
             d.sekme = .sistem
         }),
-        ("13-cihazlar", { $0.sistem.gorunum = .cihazlar }),
+        ("13-cihazlar", { d in
+            d.cihazlar.liste = [
+                Cihaz(ad: L("Kulaklık", "Earbuds"), yuzde: 46, ikon: "headphones", parcalar: [.init(ad: "Sol", yuzde: 78), .init(ad: "Sağ", yuzde: 46), .init(ad: "Kutu", yuzde: nil)], kulaklik: true),
+                Cihaz(ad: L("Fare", "Mouse"), yuzde: 12, ikon: "computermouse.fill")]
+            d.cihazlar.okundu = true
+            d.sistem.gorunum = .cihazlar
+        }),
         ("17-pil", { d in
             d.sekme = .pil
             let p = d.pilAyar
-            (p.destekli, p.secenekler, p.sinir, p.sinirAcik) = (true, [80, 85, 90, 95, 100], 80, true)
+            (p.destekli, p.secenekler, p.sinir, p.sinirAcik, p.saglik) = (true, [80, 85, 90, 95, 100], 80, true, L("Sağlık %96, 120 döngü", "Health 96%, 120 cycles"))
+            (d.pil, d.sarjda, d.doluyor) = (80, true, false)
         }),
         ("16-veri", { $0.veri.ornek(); $0.sekme = .sistem; $0.sistem.gorunum = .veri }),
         ("14-claude", { $0.sekme = .claude }),
@@ -197,9 +219,10 @@ enum Test {
         ("24-kontrast", { Otomasyon.ortak.isle("Spotify", red: false); Stil.kontrastOrnek = true; $0.sekme = .araclar }),
         ("25-kapali-isaretler", { Stil.kontrastOrnek = nil; $0.acik = false; $0.araclar.ornekIsaret(true) }),
         ("6-kapali-muzik", { $0.araclar.ornekIsaret(false);  $0.acik = false; $0.sekme = .muzik }),
-        ("10-kapali-saat", { $0.caliyor = false; $0.pil = 82; $0.sarjda = false }),
-        ("18-kapali-sarjda", { $0.sarjda = true }),
-        ("19-kapali-az", { $0.sarjda = false; $0.pil = 14 }),
+        ("10-kapali-saat", { $0.caliyor = false; $0.pil = 82; $0.sarjda = false; $0.doluyor = false }),
+        ("29-kapali-prizde", { $0.sarjda = true; $0.pil = 80 }),
+        ("18-kapali-sarjda", { $0.doluyor = true }),
+        ("19-kapali-az", { $0.sarjda = false; $0.doluyor = false; $0.pil = 14 }),
         ("15-kapali-indirme", { $0.indirmeler.suan = .init(ad: "sunum-dosyasi.zip", oran: 0.64) }),
         ("7-kapali-sayac", { $0.sayac.baslat(dakika: 25) }),
         ("8-kapali-ses", { $0.gosterge = Gosterge(ikon: "speaker.wave.2.fill", oran: 0.6) }),
