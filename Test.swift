@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// Centik --test <folder>: logic tests and a PNG of every screen in both languages.
+/// DynamicIsland --test <folder>: logic tests and a PNG of every screen in both languages.
 @MainActor
 enum Test {
     static func calistir(_ klasor: String) -> Int32 {

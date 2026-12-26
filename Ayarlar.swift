@@ -35,7 +35,7 @@ enum Ornek { static var acik = false }
 
 // MARK: - Privacy permissions
 
-/// Apps that macOS does not let Centik control. Filled from AppleScript error -1743.
+/// Apps that macOS does not let this app control. Filled from AppleScript error -1743.
 @MainActor
 final class Otomasyon: ObservableObject {
     static let ortak = Otomasyon()
@@ -198,6 +198,17 @@ final class Ayarlar: ObservableObject {
 
     func girisOku() { giris = SMAppService.mainApp.status }
 
+    /// macOS forgets the login item when the app is renamed or moved. Puts it back only if it was switched on here.
+    func girisKoru() {
+        girisOku()
+        guard kalici, UserDefaults.standard.bool(forKey: "girisIstendi"), giris == .notRegistered || giris == .notFound else { return }
+        do { try SMAppService.mainApp.register() } catch {
+            girisHatasi = true
+            Gunluk.yaz("giriş öğesi geri konamadı: \((error as NSError).code)")
+        }
+        girisOku()
+    }
+
     @discardableResult
     func girisDegistir() -> Bool {
         let s = SMAppService.mainApp
@@ -209,6 +220,7 @@ final class Ayarlar: ObservableObject {
             Gunluk.yaz("giriş öğesi: \((error as NSError).code)")
         }
         girisOku()
+        if !girisHatasi || giris == .requiresApproval { yaz("girisIstendi", giris != .notRegistered && giris != .notFound) }
         if giris == .requiresApproval { girisHatasi = false; SMAppService.openSystemSettingsLoginItems() }
         return giris == .enabled
     }

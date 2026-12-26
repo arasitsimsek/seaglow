@@ -2,7 +2,7 @@ import AppKit
 import EventKit
 import AVFoundation
 
-/// Centik --canli <folder>: tests with the real window and real services. Only the pointer position is faked.
+/// DynamicIsland --canli <folder>: tests with the real window and real services. Only the pointer position is faked.
 @MainActor
 enum CanliTest {
     private static var hata = 0
@@ -162,7 +162,7 @@ enum CanliTest {
             await bekle(1)
         }
         // Same notification Spotify sends, with a real track ID. Does not affect playback.
-        d.guncelle(.spotify, ad: "Kapak testi", kisi: "Çentik", hal: "Paused",
+        d.guncelle(.spotify, ad: "Kapak testi", kisi: "Dinamik Ada", hal: "Paused",
                    kimlik: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", sure: 213, konum: 60)
         for _ in 0..<20 where d.kapak == nil { await bekle(0.5) }
         bak("Spotify kapağı iner", d.kapak != nil, d.kapak.map { "\(Int($0.size.width))x\(Int($0.size.height))" } ?? "yok")
@@ -268,7 +268,7 @@ enum CanliTest {
         }
         let okunan = resim.cgImage(forProposedRect: nil, context: nil, hints: nil).map(Araclar.metin) ?? ""
         bak("Görselden metin okunur", okunan.contains("42") && okunan.lowercased().contains("deneme"), okunan)
-        let indirmeKlasoru = FileManager.default.temporaryDirectory.appendingPathComponent("centik-indirme-\(getpid())")
+        let indirmeKlasoru = FileManager.default.temporaryDirectory.appendingPathComponent("dynamic-island-indirme-\(getpid())")
         try? FileManager.default.createDirectory(at: indirmeKlasoru, withIntermediateDirectories: true)
         let di = Indirmeler()
         var inen = ""

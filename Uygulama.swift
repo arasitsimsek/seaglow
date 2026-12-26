@@ -107,7 +107,7 @@ final class Durum: ObservableObject {
         [.muzik, .bugun, .raf, .not, .araclar, .sistem] + (ayarlar.claudeSekmesi ? [.claude] : [])
     }
 
-    /// The player that macOS does not let Centik control.
+    /// The player that macOS does not let this app control.
     var izinsizOynatici: String? {
         let red = Otomasyon.ortak.reddedilen
         if let o = oynatici { return red.contains(o.rawValue) ? o.rawValue : nil }
@@ -321,7 +321,7 @@ final class Durum: ObservableObject {
         claude.token = 1_240_000
         claude.oturumlar = [
             .init(id: "1", proje: L("ornek-ajan", "sample-agent"), hal: .bekliyor, sonHareket: Date().addingTimeInterval(-130)),
-            .init(id: "2", proje: "centik", hal: .calisiyor, sonHareket: Date()),
+            .init(id: "2", proje: "dynamic-island", hal: .calisiyor, sonHareket: Date()),
             .init(id: "3", proje: L("web-sitesi", "website"), hal: .bitti, sonHareket: Date().addingTimeInterval(-900))]
         notlar.ekle(L("Kargo iadesini unutma", "Return the parcel"))
         notlar.ekle(L("Akşam lens temizleme bezi al", "Buy a lens cloth tonight"))
@@ -409,7 +409,7 @@ final class Durum: ObservableObject {
     }
 
     private func ayrintiSor(_ o: Oynatici) {
-        let gecici = FileManager.default.temporaryDirectory.appendingPathComponent("centik-kapak").path
+        let gecici = FileManager.default.temporaryDirectory.appendingPathComponent("dynamic-island-kapak").path
         let kod: String
         switch o {
         case .spotify:
@@ -616,10 +616,10 @@ enum SpotifyKapak {
     }
 }
 
-/// Errors only, no track names: ~/Library/Logs/Centik.log
+/// Errors only, no track names: ~/Library/Logs/DynamicIsland.log
 enum Gunluk {
     static func yaz(_ m: String) {
-        let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Centik.log")
+        let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DynamicIsland.log")
         let satir = Data("\(Date().formatted(date: .abbreviated, time: .standard)) \(m)\n".utf8)
         if let h = try? FileHandle(forWritingTo: yol) {
             _ = try? h.seekToEnd()
@@ -978,8 +978,8 @@ struct CentikGorunumu: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(L("Çentik'ten çık", "Quit Centik"))
-            .accessibilityLabel(d.cikisOnay ? L("Çıkmayı onayla", "Confirm quit") : L("Çentik'ten çık", "Quit Centik"))
+            .help(L("Dinamik Ada'dan çık", "Quit Dynamic Island"))
+            .accessibilityLabel(d.cikisOnay ? L("Çıkmayı onayla", "Confirm quit") : L("Dinamik Ada'dan çık", "Quit Dynamic Island"))
         }
         .font(.system(size: 12, weight: .medium).monospacedDigit())
     }
@@ -1303,6 +1303,8 @@ final class Uygulama: NSObject, NSApplicationDelegate {
         if let i = arg.firstIndex(of: "--canli"), arg.count > i + 1 {
             setvbuf(stdout, nil, _IONBF, 0)
             Task { await CanliTest.calistir(self, arg[i + 1]) }
+        } else {
+            durum.ayarlar.girisKoru()
         }
     }
 

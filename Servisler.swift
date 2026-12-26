@@ -443,8 +443,8 @@ final class YuzBulucu: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
 final class KameraKatmani: NSView {
     private let oturum = AVCaptureSession()
-    private let sira = DispatchQueue(label: "centik.kamera")
-    private let yuzSirasi = DispatchQueue(label: "centik.yuz")
+    private let sira = DispatchQueue(label: "ada.kamera")
+    private let yuzSirasi = DispatchQueue(label: "ada.yuz")
     private let bulucu = YuzBulucu()
     private let onizleme: AVCaptureVideoPreviewLayer
     private var video = CGSize(width: 16, height: 9)

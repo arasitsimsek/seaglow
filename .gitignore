@@ -1,5 +1,6 @@
+Dynamic Island.app/
 Centik.app/
-Centik.zip
+*.zip
 testler/
 *.log
 .DS_Store
