@@ -1,6 +1,6 @@
-# Dynamic Island
+# Seaglow
 
-A small macOS app that turns the MacBook notch into a dynamic island. Written in Swift and SwiftUI with no external dependencies. On a Turkish Mac it is called "Dinamik Ada".
+A small macOS app that puts a live panel in the MacBook notch. Seaglow is the light that shimmers on dark water at night, yakamoz in Turkish. Written in Swift and SwiftUI with no external dependencies. On a Turkish Mac it is called "Yakamoz".
 
 ![Closed](docs/closed.png)
 ![Music](docs/music.png)
@@ -38,12 +38,12 @@ xcode-select --install   # if the tools are not installed yet
 bash kur.sh
 ```
 
-The script builds the app, runs the tests, creates `Dynamic Island.app` and opens it.
+The script builds the app, runs the tests, creates `Seaglow.app` and opens it.
 
 To test with the real window and services:
 
 ```bash
-"./Dynamic Island.app/Contents/MacOS/DynamicIsland" --canli testler
+./Seaglow.app/Contents/MacOS/Seaglow --canli testler
 ```
 
 This briefly changes the volume, the charge limit and the open at login setting and puts them back. It also downloads 5 MB.
@@ -80,7 +80,7 @@ Comments are in English. Type, function and file names are in Turkish, and so is
 | `Ayarlar.swift` | Settings, keyboard shortcut, shared style |
 | `Dil.swift` | Interface language |
 
-This is a personal project and is not affiliated with Apple. Dynamic Island is a trademark of Apple Inc.
+This is a personal project and is not affiliated with Apple.
 
 ## Credits
 

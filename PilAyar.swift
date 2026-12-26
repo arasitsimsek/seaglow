@@ -128,8 +128,8 @@ final class PilAyar: ObservableObject {
     /// macOS requires administrator approval. It asks for the password or Touch ID in its own window.
     func dusukGucDegistir() {
         let n = dusukGuc ? 0 : 1
-        let istem = n == 1 ? L("Dinamik Ada, Düşük Güç Modu'nu açmak istiyor.", "Dynamic Island wants to turn on Low Power Mode.")
-                           : L("Dinamik Ada, Düşük Güç Modu'nu kapatmak istiyor.", "Dynamic Island wants to turn off Low Power Mode.")
+        let istem = n == 1 ? L("Yakamoz, Düşük Güç Modu'nu açmak istiyor.", "Seaglow wants to turn on Low Power Mode.")
+                           : L("Yakamoz, Düşük Güç Modu'nu kapatmak istiyor.", "Seaglow wants to turn off Low Power Mode.")
         Betik.calistir("do shell script \"/usr/bin/pmset -a lowpowermode \(n)\" with prompt \"\(istem)\" with administrator privileges") { [weak self] _ in
             self?.dusukGuc = ProcessInfo.processInfo.isLowPowerModeEnabled
         }

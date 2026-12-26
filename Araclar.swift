@@ -31,7 +31,7 @@ final class Araclar: ObservableObject {
         } else {
             uyanik = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString,
-                IOPMAssertionLevel(kIOPMAssertionLevelOn), L("Dinamik Ada: uyanık tut", "Dynamic Island: keep awake") as CFString, &guc) == kIOReturnSuccess
+                IOPMAssertionLevel(kIOPMAssertionLevelOn), L("Yakamoz: uyanık tut", "Seaglow: keep awake") as CFString, &guc) == kIOReturnSuccess
         }
     }
 
@@ -116,7 +116,7 @@ final class Araclar: ObservableObject {
     func metinAl() {
         guard ekranIzniVar() else { return }
         paneliKapat?()
-        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent("dynamic-island-\(UUID().uuidString).png")
+        let dosya = FileManager.default.temporaryDirectory.appendingPathComponent("seaglow-\(UUID().uuidString).png")
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { [weak self] in
             _ = komutCiktisi("/usr/sbin/screencapture", ["-i", dosya.path])
             defer { try? FileManager.default.removeItem(at: dosya) }

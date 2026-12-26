@@ -1,5 +1,4 @@
-Dynamic Island.app/
-Centik.app/
+*.app/
 *.zip
 testler/
 *.log

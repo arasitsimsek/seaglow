@@ -321,7 +321,7 @@ final class Durum: ObservableObject {
         claude.token = 1_240_000
         claude.oturumlar = [
             .init(id: "1", proje: L("ornek-ajan", "sample-agent"), hal: .bekliyor, sonHareket: Date().addingTimeInterval(-130)),
-            .init(id: "2", proje: "dynamic-island", hal: .calisiyor, sonHareket: Date()),
+            .init(id: "2", proje: "seaglow", hal: .calisiyor, sonHareket: Date()),
             .init(id: "3", proje: L("web-sitesi", "website"), hal: .bitti, sonHareket: Date().addingTimeInterval(-900))]
         notlar.ekle(L("Kargo iadesini unutma", "Return the parcel"))
         notlar.ekle(L("Akşam lens temizleme bezi al", "Buy a lens cloth tonight"))
@@ -409,7 +409,7 @@ final class Durum: ObservableObject {
     }
 
     private func ayrintiSor(_ o: Oynatici) {
-        let gecici = FileManager.default.temporaryDirectory.appendingPathComponent("dynamic-island-kapak").path
+        let gecici = FileManager.default.temporaryDirectory.appendingPathComponent("seaglow-kapak").path
         let kod: String
         switch o {
         case .spotify:
@@ -616,10 +616,10 @@ enum SpotifyKapak {
     }
 }
 
-/// Errors only, no track names: ~/Library/Logs/DynamicIsland.log
+/// Errors only, no track names: ~/Library/Logs/Seaglow.log
 enum Gunluk {
     static func yaz(_ m: String) {
-        let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DynamicIsland.log")
+        let yol = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Seaglow.log")
         let satir = Data("\(Date().formatted(date: .abbreviated, time: .standard)) \(m)\n".utf8)
         if let h = try? FileHandle(forWritingTo: yol) {
             _ = try? h.seekToEnd()
@@ -978,8 +978,8 @@ struct CentikGorunumu: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(L("Dinamik Ada'dan çık", "Quit Dynamic Island"))
-            .accessibilityLabel(d.cikisOnay ? L("Çıkmayı onayla", "Confirm quit") : L("Dinamik Ada'dan çık", "Quit Dynamic Island"))
+            .help(L("Yakamoz'dan çık", "Quit Seaglow"))
+            .accessibilityLabel(d.cikisOnay ? L("Çıkmayı onayla", "Confirm quit") : L("Yakamoz'dan çık", "Quit Seaglow"))
         }
         .font(.system(size: 12, weight: .medium).monospacedDigit())
     }
