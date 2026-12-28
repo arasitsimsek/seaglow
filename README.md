@@ -35,6 +35,8 @@ You need a MacBook with a notch, Apple Silicon and Apple's Command Line Tools. X
 
 ```bash
 xcode-select --install   # if the tools are not installed yet
+git clone https://github.com/arasitsimsek/seaglow.git
+cd seaglow
 bash kur.sh
 ```
 
@@ -82,7 +84,15 @@ Comments are in English. Type, function and file names are in Turkish, and so is
 
 This is a personal project and is not affiliated with Apple.
 
+## Contributing
+
+Bug reports and pull requests are welcome. In a bug report, include your Mac model, macOS version and the relevant lines of `kurulum.log`. Before you open a pull request, run `bash kur.sh` and check that all tests pass.
+
 ## Credits
 
 - Weather data: [Open-Meteo](https://open-meteo.com) (CC BY 4.0)
 - Galaxy Buds message format: protocol notes of [GalaxyBudsClient](https://github.com/timschneeb/GalaxyBudsClient)
+
+## License
+
+[MIT](LICENSE)
